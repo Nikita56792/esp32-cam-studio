@@ -17,6 +17,7 @@
 #include "lwip/sockets.h"
 #include "rescue_ui.h"
 #include "sd_manager.h"
+#include "studio_assets.h"
 #include "wifi_manager.h"
 
 namespace {
@@ -553,11 +554,38 @@ static esp_err_t handleOptions(httpd_req_t* req) {
   return httpd_resp_send(req, nullptr, 0);
 }
 
-static esp_err_t handleRoot(httpd_req_t* req) {
+static esp_err_t handleRescue(httpd_req_t* req) {
   addCorsHeaders(req);
   httpd_resp_set_type(req, "text/html; charset=utf-8");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
   return httpd_resp_send(req, RESCUE_UI_HTML, sizeof(RESCUE_UI_HTML) - 1);
+}
+
+static esp_err_t handleStudioAsset(httpd_req_t* req) {
+  addCorsHeaders(req);
+
+  String uri(req->uri);
+  int qpos = uri.indexOf('?');
+  if (qpos >= 0) {
+    uri = uri.substring(0, qpos);
+  }
+
+  for (size_t i = 0; i < STUDIO_ASSETS_COUNT; ++i) {
+    if (uri.equals(STUDIO_ASSETS[i].uri)) {
+      httpd_resp_set_type(req, STUDIO_ASSETS[i].content_type);
+      httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+      httpd_resp_set_hdr(req, "Cache-Control",
+                         (uri == "/" || uri == "/index.html") ? "no-store" : "public, max-age=300");
+      return httpd_resp_send(
+          req,
+          reinterpret_cast<const char*>(STUDIO_ASSETS[i].data),
+          static_cast<ssize_t>(STUDIO_ASSETS[i].len));
+    }
+  }
+
+  httpd_resp_set_status(req, HTTPD_404);
+  httpd_resp_set_type(req, "text/plain");
+  return httpd_resp_sendstr(req, "Asset not found");
 }
 
 // ============================================================================
@@ -1753,8 +1781,13 @@ static bool startApiServer() {
   ok &= registerUri(s_apiServer, "/*", HTTP_OPTIONS, handleOptions);
   ok &= registerUri(s_apiServer, "*", HTTP_OPTIONS, handleOptions);
 
-  // Rescue LAN HTML UI
-  ok &= registerUri(s_apiServer, "/", HTTP_GET, handleRoot);
+  // Full embedded gzipped Studio UI (works directly on phone with ZERO Mac!) + lightweight /rescue
+  ok &= registerUri(s_apiServer, "/", HTTP_GET, handleStudioAsset);
+  ok &= registerUri(s_apiServer, "/index.html", HTTP_GET, handleStudioAsset);
+  ok &= registerUri(s_apiServer, "/manifest.json", HTTP_GET, handleStudioAsset);
+  ok &= registerUri(s_apiServer, "/css/*", HTTP_GET, handleStudioAsset);
+  ok &= registerUri(s_apiServer, "/js/*", HTTP_GET, handleStudioAsset);
+  ok &= registerUri(s_apiServer, "/rescue", HTTP_GET, handleRescue);
 
   // Identity, pairing & status
   ok &= registerUri(s_apiServer, "/api/identity", HTTP_GET, handleIdentity);

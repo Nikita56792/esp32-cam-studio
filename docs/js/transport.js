@@ -649,6 +649,20 @@ export class EspTransport extends EventTarget {
         addBridgeCandidate(DEVICE_CONFIG.DEFAULT_BRIDGE_URL);
         addBridgeCandidate(this._queryBridgeUrl);
       } else {
+        // If this Studio is served DIRECTLY from the ESP32-CAM itself (http://<esp-ip>/ or .local),
+        // immediately pair with same-origin ESP32 without waiting for Mac Bridge!
+        if (
+          typeof window !== 'undefined' &&
+          window.location?.protocol === 'http:' &&
+          !isLoopbackUrl(window.location.origin)
+        ) {
+          const selfProbe = await this._probeDirect(window.location.origin, 2200);
+          if (runId !== this._probeRunId) return;
+          if (selfProbe.ok) {
+            this._enterDirectMode(window.location.origin, selfProbe.identity);
+            return;
+          }
+        }
         // Strict Priority 1: Local Mac Bridge
         addBridgeCandidate(DEVICE_CONFIG.DEFAULT_BRIDGE_URL);
         // Priority 2 (bridge): ?bridge=... or saved localStorage bridge URL

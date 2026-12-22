@@ -46,7 +46,7 @@
 #define JPG_HTTP_PATH "/jpg"
 #define AUDIO_WS_PATH "/ws/audio"
 
-#define HTTP_API_MAX_URI_HANDLERS 32
+#define HTTP_API_MAX_URI_HANDLERS 40
 #define HTTP_STREAM_MAX_URI_HANDLERS 8
 #define STREAM_MAX_CLIENTS 4
 

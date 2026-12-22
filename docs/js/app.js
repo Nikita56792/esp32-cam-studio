@@ -394,6 +394,11 @@ class StudioApp {
     }
     if (this.el.wifiIpPill && status.wifi?.ip) {
       this.el.wifiIpPill.textContent = `IP ${status.wifi.ip}`;
+      const lnk = document.getElementById('lnkDirectEspIp');
+      if (lnk && status.wifi.ip !== '0.0.0.0') {
+        lnk.href = `http://${status.wifi.ip}/`;
+        lnk.textContent = `Открыть http://${status.wifi.ip}/`;
+      }
     }
 
     // Sync across all UI modules (RecorderController also manages #hudRecBadge)
