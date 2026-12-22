@@ -1620,7 +1620,9 @@ server.listen(BRIDGE_PORT, BRIDGE_HOST, () => {
   console.log(`[ESP32-CAM Bridge] Target device: ${DEVICE_ID} (${TARGET_MAC})`);
   console.log(`[ESP32-CAM Bridge] Recordings dir: ${RECORDINGS_DIR}`);
 
-  discovery.start();
+  if (process.env.BRIDGE_DISABLE_DISCOVERY !== '1') {
+    discovery.start();
+  }
   tunnel.start();
   syncEspTarget(getEspIp());
 });

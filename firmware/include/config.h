@@ -38,8 +38,10 @@
 #define UDP_BEACON_PORT 4210
 #define UDP_BEACON_INTERVAL_MS 2000UL
 
-// Public GitHub Gist ID for automatic AP-Isolation bypass rendezvous (no secrets stored!)
-#define RENDEZVOUS_GIST_ID "8df27e7b80d28db234fd9dbb0ad0c1f6"
+// Permanent Yandex Cloud VPS Relay (Port 8787 WS for zero-TLS-RAM ESP32 uplink;
+// Browsers/Phones connect via Port 443 HTTPS at https://158.160.205.107/esp32cam)
+#define RELAY_HOST "158.160.205.107"
+#define RELAY_PORT 8787
 #define TUNNEL_WS_PATH "/ws/esp-uplink"
 
 #define STREAM_HTTP_PATH "/stream"

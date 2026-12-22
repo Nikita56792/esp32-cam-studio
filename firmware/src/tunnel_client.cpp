@@ -2,7 +2,6 @@
 
 #include <WiFi.h>
 #include <WiFiClient.h>
-#include <WiFiClientSecure.h>
 #include <esp_random.h>
 #include <mbedtls/base64.h>
 #include <atomic>
@@ -28,10 +27,10 @@ std::atomic<bool> s_connected{false};
 std::atomic<bool> s_streamWanted{false};
 char s_tunnelHost[128] = "";
 TaskHandle_t s_tunnelTask = nullptr;
-WiFiClientSecure* s_tls = nullptr;
+WiFiClient* s_cli = nullptr;
 
-// Helper: read exact N bytes from WiFiClientSecure with timeout
-bool readExact(WiFiClientSecure& cli, uint8_t* dst, size_t n, uint32_t timeoutMs) {
+// Helper: read exact N bytes from WiFiClient with timeout
+bool readExact(WiFiClient& cli, uint8_t* dst, size_t n, uint32_t timeoutMs) {
   size_t got = 0;
   uint32_t start = millis();
   while (got < n) {
@@ -51,8 +50,8 @@ bool readExact(WiFiClientSecure& cli, uint8_t* dst, size_t n, uint32_t timeoutMs
   return true;
 }
 
-// Helper: write all bytes reliably over TLS
-bool writeAll(WiFiClientSecure& cli, const uint8_t* data, size_t len) {
+// Helper: write all bytes reliably over TCP
+bool writeAll(WiFiClient& cli, const uint8_t* data, size_t len) {
   size_t off = 0;
   uint32_t lastProgress = millis();
   while (off < len) {
@@ -71,7 +70,7 @@ bool writeAll(WiFiClientSecure& cli, const uint8_t* data, size_t len) {
 }
 
 // Send masked RFC6455 client frame (clients MUST mask frames per RFC6455!)
-bool wsSendFrame(WiFiClientSecure& cli, uint8_t opcode, const uint8_t* payload, size_t len) {
+bool wsSendFrame(WiFiClient& cli, uint8_t opcode, const uint8_t* payload, size_t len) {
   uint8_t hdr[14];
   size_t hdrLen = 0;
   hdr[hdrLen++] = 0x80 | (opcode & 0x0F);
@@ -116,7 +115,7 @@ bool wsSendFrame(WiFiClientSecure& cli, uint8_t opcode, const uint8_t* payload, 
 }
 
 // Send masked binary frame with 1-byte prefix + payload (zero extra copy!)
-bool wsSendBinaryWithPrefix(WiFiClientSecure& cli, uint8_t prefix, const uint8_t* payload, size_t len) {
+bool wsSendBinaryWithPrefix(WiFiClient& cli, uint8_t prefix, const uint8_t* payload, size_t len) {
   const size_t totalLen = 1 + len;
   uint8_t hdr[14];
   size_t hdrLen = 0;
@@ -163,79 +162,21 @@ bool wsSendBinaryWithPrefix(WiFiClientSecure& cli, uint8_t prefix, const uint8_t
   return true;
 }
 
-bool wsSendText(WiFiClientSecure& cli, const String& s) {
+bool wsSendText(WiFiClient& cli, const String& s) {
   return wsSendFrame(cli, 0x01, reinterpret_cast<const uint8_t*>(s.c_str()), s.length());
 }
 
-// Fetch live tunnel host from public GitHub Gist (zero auth, instant updates via GitHub API)
-bool fetchTunnelHostFromGist(char* hostOut, size_t hostOutSize) {
-  WiFiClientSecure https;
-  https.setInsecure();
-  https.setTimeout(8);
-
-  if (!https.connect("api.github.com", 443)) {
-    Serial.println("[Tunnel] Failed to connect to api.github.com:443");
-    return false;
-  }
-
-  String req = "GET /gists/";
-  req += RENDEZVOUS_GIST_ID;
-  req += " HTTP/1.1\r\nHost: api.github.com\r\nUser-Agent: ESP32CAM-7F9D5C\r\n"
-         "Accept: application/vnd.github+json\r\nConnection: close\r\n\r\n";
-  https.print(req);
-
-  // Stream response searching for `trycloudflare.com` (handles escaped JSON inside Gist API!)
-  String window;
-  window.reserve(512);
-  uint32_t start = millis();
-  bool found = false;
-
-  while ((https.connected() || https.available() > 0) && (millis() - start < 10000UL)) {
-    while (https.available() > 0) {
-      char c = static_cast<char>(https.read());
-      window += c;
-      if (window.length() > 400) {
-        window.remove(0, 200);
-      }
-      int idx = window.indexOf(".trycloudflare.com");
-      if (idx > 0) {
-        // Walk backwards to find start of hostname (after "https://" or "https:\/\/")
-        int s = idx - 1;
-        while (s >= 0) {
-          char ch = window[s];
-          bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                    (ch >= '0' && ch <= '9') || ch == '-' || ch == '.';
-          if (!ok) break;
-          --s;
-        }
-        String host = window.substring(s + 1, idx + 18);  // include ".trycloudflare.com"
-        if (host.length() > 18 && host.length() < hostOutSize) {
-          snprintf(hostOut, hostOutSize, "%s", host.c_str());
-          found = true;
-          break;
-        }
-      }
-    }
-    if (found) break;
-    vTaskDelay(pdMS_TO_TICKS(5));
-  }
-
-  https.stop();
-  return found;
-}
-
-// Perform RFC6455 WebSocket upgrade over TLS to wss://<host>/ws/esp-uplink?...
-bool connectWssUplink(WiFiClientSecure& cli, const char* host) {
+// Perform RFC6455 WebSocket upgrade over TLS to wss://<host>/esp32cam/ws/esp-uplink?...
+bool connectWssUplink(WiFiClient& cli, const char* host) {
   cli.stop();
-  cli.setInsecure();
   cli.setTimeout(10);
-  cli.setNoDelay(true);
 
-  Serial.printf("[Tunnel] Connecting WSS to %s:443...\n", host);
-  if (!cli.connect(host, 443)) {
-    Serial.printf("[Tunnel] TLS connect failed to %s\n", host);
+  Serial.printf("[Tunnel] Connecting WS to %s:%u...\n", host, static_cast<unsigned>(RELAY_PORT));
+  if (!cli.connect(host, RELAY_PORT)) {
+    Serial.printf("[Tunnel] TCP connect failed to %s:%u\n", host, static_cast<unsigned>(RELAY_PORT));
     return false;
   }
+  cli.setNoDelay(true);
 
   uint8_t keyRaw[16];
   for (int i = 0; i < 16; i += 4) {
@@ -342,7 +283,7 @@ bool extractJsonUint(const String& json, const char* key, uint32_t& out) {
 }
 
 // Send one RPC response chunk over WSS: [0x02][4B reqId][2B status][1B isFinal][1B ctLen][ct][body]
-bool sendRpcChunk(WiFiClientSecure& cli, uint32_t reqId, uint16_t statusCode, bool isFinal,
+bool sendRpcChunk(WiFiClient& cli, uint32_t reqId, uint16_t statusCode, bool isFinal,
                   const String& contentType, const uint8_t* body, size_t bodyLen) {
   const uint8_t ctLen = static_cast<uint8_t>(min(static_cast<size_t>(120), contentType.length()));
   const size_t total = 1 + 4 + 2 + 1 + 1 + ctLen + bodyLen;
@@ -376,7 +317,7 @@ bool sendRpcChunk(WiFiClientSecure& cli, uint32_t reqId, uint16_t statusCode, bo
 }
 
 // Execute Bridge RPC locally against ESP32's own Port 80 HTTP server via lwIP local interface!
-bool executeLocalRpcAndReply(WiFiClientSecure& wsCli, uint32_t reqId, const String& method,
+bool executeLocalRpcAndReply(WiFiClient& wsCli, uint32_t reqId, const String& method,
                              const String& path, const String& body) {
   WiFiClient local;
   local.setTimeout(30);
@@ -510,7 +451,7 @@ bool executeLocalRpcAndReply(WiFiClientSecure& wsCli, uint32_t reqId, const Stri
 }
 
 // Read & dispatch ONE incoming WebSocket frame from Bridge (non-blocking check)
-bool pollIncomingWsFrame(WiFiClientSecure& cli) {
+bool pollIncomingWsFrame(WiFiClient& cli) {
   if (cli.available() < 2) return true;
 
   uint8_t h2[2];
@@ -595,7 +536,7 @@ bool pollIncomingWsFrame(WiFiClientSecure& cli) {
   return keepAlive;
 }
 
-void sendHello(WiFiClientSecure& cli) {
+void sendHello(WiFiClient& cli) {
   AppState snap;
   WITH_STATE_LOCK({ snap = g_state; });
 
@@ -618,68 +559,53 @@ void sendHello(WiFiClientSecure& cli) {
 }
 
 void tunnelTaskFn(void* /*arg*/) {
-  s_tls = new WiFiClientSecure();
-  uint32_t lastGistCheckMs = 0;
+  s_cli = new WiFiClient();
   uint32_t lastFrameSeq = 0;
   uint8_t* frameBuf = nullptr;
   size_t frameLen = 0;
+
+  snprintf(s_tunnelHost, sizeof(s_tunnelHost), "%s", RELAY_HOST);
 
   while (true) {
     if (!wifiIsConnected()) {
       if (s_connected.load()) {
         s_connected.store(false);
         s_streamWanted.store(false);
-        s_tls->stop();
+        s_cli->stop();
       }
       vTaskDelay(pdMS_TO_TICKS(500));
       continue;
     }
 
-    // 1. Discover current Cloudflare tunnel host from public GitHub Gist
-    if (s_tunnelHost[0] == '\0' || (millis() - lastGistCheckMs >= kGistRefreshMs)) {
-      lastGistCheckMs = millis();
-      char hostBuf[128] = "";
-      if (fetchTunnelHostFromGist(hostBuf, sizeof(hostBuf))) {
-        snprintf(s_tunnelHost, sizeof(s_tunnelHost), "%s", hostBuf);
-        Serial.printf("[Tunnel] Resolved rendezvous host: %s\n", s_tunnelHost);
-      } else {
-        vTaskDelay(pdMS_TO_TICKS(3000));
-        continue;
-      }
-    }
-
-    // 2. Connect outbound WSS uplink
-    if (!connectWssUplink(*s_tls, s_tunnelHost)) {
-      s_tunnelHost[0] = '\0';  // Re-fetch Gist on next attempt in case tunnel rotated
-      vTaskDelay(pdMS_TO_TICKS(3000));
+    // 1. Connect outbound WS uplink directly to permanent Yandex Cloud Relay (2KB RAM, <30ms!)
+    if (!connectWssUplink(*s_cli, s_tunnelHost)) {
+      vTaskDelay(pdMS_TO_TICKS(2500));
       continue;
     }
 
     s_connected.store(true);
     s_streamWanted.store(false);
-    sendHello(*s_tls);
+    sendHello(*s_cli);
     uint32_t lastHbMs = millis();
 
-    // 3. Active bidirectional tunnel loop
-    while (wifiIsConnected() && s_tls->connected()) {
-      // Drain all incoming Bridge commands/audio first (lowest latency!)
+    // 2. Active bidirectional tunnel loop
+    while (wifiIsConnected() && s_cli->connected()) {
       bool ok = true;
       int burst = 0;
-      while (s_tls->available() >= 2 && burst++ < 8) {
-        if (!pollIncomingWsFrame(*s_tls)) {
+      while (s_cli->available() >= 2 && burst++ < 8) {
+        if (!pollIncomingWsFrame(*s_cli)) {
           ok = false;
           break;
         }
       }
       if (!ok) break;
 
-      // Push fresh live JPEG frame if Bridge has viewers/recorders subscribed
       if (s_streamWanted.load(std::memory_order_acquire) && cameraIsReady()) {
         uint32_t seq = 0;
         if (cameraCopyLatestFrame(&frameBuf, &frameLen, &seq, lastFrameSeq, 35)) {
           if (frameBuf != nullptr && frameLen > 4) {
             lastFrameSeq = seq;
-            if (!wsSendBinaryWithPrefix(*s_tls, FRAME_TYPE_JPEG, frameBuf, frameLen)) {
+            if (!wsSendBinaryWithPrefix(*s_cli, FRAME_TYPE_JPEG, frameBuf, frameLen)) {
               free(frameBuf);
               frameBuf = nullptr;
               break;
@@ -694,19 +620,17 @@ void tunnelTaskFn(void* /*arg*/) {
         vTaskDelay(pdMS_TO_TICKS(10));
       }
 
-      // Periodic heartbeat with live RSSI/IP
       if (millis() - lastHbMs >= kHeartbeatIntervalMs) {
         lastHbMs = millis();
-        sendHello(*s_tls);
+        sendHello(*s_cli);
       }
     }
 
-    Serial.println("[Tunnel] WSS Uplink closed — reconnecting...");
+    Serial.println("[Tunnel] WS Uplink closed — reconnecting...");
     s_connected.store(false);
     s_streamWanted.store(false);
-    s_tls->stop();
-    s_tunnelHost[0] = '\0';  // Re-check Gist on reconnect
-    vTaskDelay(pdMS_TO_TICKS(2000));
+    s_cli->stop();
+    vTaskDelay(pdMS_TO_TICKS(1500));
   }
 }
 

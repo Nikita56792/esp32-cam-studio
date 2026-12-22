@@ -646,11 +646,12 @@ export class EspTransport extends EventTarget {
 
       if (this._preferCustomBridge && this._savedBridgeUrl) {
         addBridgeCandidate(this._savedBridgeUrl);
-        addBridgeCandidate(DEVICE_CONFIG.DEFAULT_BRIDGE_URL);
+        addBridgeCandidate(DEVICE_CONFIG.CLOUD_RELAY_URL);
+        addBridgeCandidate(DEVICE_CONFIG.LOCAL_BRIDGE_URL);
         addBridgeCandidate(this._queryBridgeUrl);
       } else {
         // If this Studio is served DIRECTLY from the ESP32-CAM itself (http://<esp-ip>/ or .local),
-        // immediately pair with same-origin ESP32 without waiting for Mac Bridge!
+        // immediately pair with same-origin ESP32 without waiting for Relay/Bridge!
         if (
           typeof window !== 'undefined' &&
           window.location?.protocol === 'http:' &&
@@ -663,50 +664,23 @@ export class EspTransport extends EventTarget {
             return;
           }
         }
-        // Strict Priority 1: Local Mac Bridge
-        addBridgeCandidate(DEVICE_CONFIG.DEFAULT_BRIDGE_URL);
-        // Priority 2 (bridge): ?bridge=... or saved localStorage bridge URL
+        // Priority 1: Permanent 24/7 Yandex Cloud HTTPS/WSS Relay (works on any phone/PC without Mac!)
         addBridgeCandidate(this._queryBridgeUrl);
+        addBridgeCandidate(DEVICE_CONFIG.CLOUD_RELAY_URL);
+        // Priority 2: Local Mac Bridge (if running locally) or saved custom bridge
+        addBridgeCandidate(DEVICE_CONFIG.LOCAL_BRIDGE_URL);
         addBridgeCandidate(this._savedBridgeUrl);
       }
 
       for (const candidate of bridgeCandidates) {
         if (runId !== this._probeRunId) return;
-        const health = await this._probeBridge(candidate, PROBE_TIMEOUT_BRIDGE_MS);
+        const timeoutMs = candidate.includes('127.0.0.1') ? 1200 : 4000;
+        const health = await this._probeBridge(candidate, timeoutMs);
         if (runId !== this._probeRunId) return;
         if (health) {
           this._enterBridgeMode(candidate, health);
           return;
         }
-      }
-
-      // -----------------------------------------------------------------------
-      // PRIORITY 1.5: Auto-discovered Public Cloudflare Tunnel via Rendezvous Gist
-      // Allows opening GitHub Pages from ANY phone/laptop even without local Mac Bridge!
-      // -----------------------------------------------------------------------
-      try {
-        const gistRes = await fetch(
-          'https://api.github.com/gists/8df27e7b80d28db234fd9dbb0ad0c1f6',
-          { cache: 'no-store' }
-        );
-        if (gistRes.ok) {
-          const gistData = await gistRes.json();
-          const rawContent = gistData?.files?.['esp32cam_rendezvous.json']?.content;
-          if (rawContent) {
-            const parsed = JSON.parse(rawContent);
-            const tunnelUrl = normalizeHttpUrl(parsed?.tunnel);
-            if (tunnelUrl && !bridgeCandidates.includes(tunnelUrl)) {
-              const health = await this._probeBridge(tunnelUrl, 3500);
-              if (runId !== this._probeRunId) return;
-              if (health) {
-                this._enterBridgeMode(tunnelUrl, health);
-                return;
-              }
-            }
-          }
-        }
-      } catch {
-        // Ignore rendezvous lookup errors and continue to direct LAN probes
       }
 
       // -----------------------------------------------------------------------

@@ -8,7 +8,9 @@ export const DEVICE_CONFIG = Object.freeze({
   DEVICE_ID: 'ESP32CAM-7F9D5C',
   TARGET_MAC: '38:18:2B:7F:9D:5C',
   PAIR_TOKEN: 'esp32cam-7f9d5c-school-9a4e2c7b',
-  DEFAULT_BRIDGE_URL: 'http://127.0.0.1:8787',
+  DEFAULT_BRIDGE_URL: 'https://158.160.205.107/esp32cam',
+  CLOUD_RELAY_URL: 'https://158.160.205.107/esp32cam',
+  LOCAL_BRIDGE_URL: 'http://127.0.0.1:8787',
   WIFI_SSID: 'School',
 
   // Companion network & hardware constants matching firmware/include/config.h

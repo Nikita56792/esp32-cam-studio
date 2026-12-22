@@ -515,8 +515,10 @@ class StudioApp {
 
     if (connMethodBadge) {
       if (state.mode === 'bridge') {
+        const isCloud = String(state.bridgeUrl || '').includes('158.160.205.107');
+        const prefix = isCloud ? 'Yandex Cloud' : 'Мост Mac';
         const m = state.discoveryMethod ? ` (${state.discoveryMethod})` : '';
-        connMethodBadge.textContent = `Мост Mac${m}`;
+        connMethodBadge.textContent = `${prefix}${m}`;
       } else if (state.mode === 'direct') {
         connMethodBadge.textContent = 'Прямой LAN';
       } else {
