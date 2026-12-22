@@ -40,7 +40,7 @@ export class TunnelManager extends EventEmitter {
     this._udpAuthedPeers = new Map();
     this._udpFrames = new Map();
     this._lastUdpFrameId = 0;
-    this._lastUdpFrameAt = 0;
+    this._lastUdpPacketAt = 0;
     this._livenessTimer = null;
 
     this.espInfo = {
@@ -106,8 +106,8 @@ export class TunnelManager extends EventEmitter {
         if (token === this.pairToken) {
           const wasKnown = this._udpAuthedPeers.has(peerKey);
           this._udpAuthedPeers.set(peerKey, Date.now());
-          // Reset frame-ID watermark on new NAT peer or after gap (handles ESP32 reboot!)
-          if (!wasKnown || (Date.now() - this._lastUdpFrameAt > 2000)) {
+          // Reset frame-ID watermark on new NAT peer or after idle gap (handles ESP32 reboot!)
+          if (!wasKnown || (Date.now() - this._lastUdpPacketAt > 2000)) {
             this._lastUdpFrameId = 0;
             this._udpFrames.clear();
           }
@@ -130,11 +130,15 @@ export class TunnelManager extends EventEmitter {
         const totalChunks = msg[9];
         if (totalChunks === 0 || totalChunks > 64 || chunkIdx >= totalChunks) return;
 
-        // If ESP32 rebooted and restarted frameId from 1 (or >1.5s gap), reset watermark!
-        if (now - this._lastUdpFrameAt > 1500 || (frameId < 16 && this._lastUdpFrameId > 32)) {
+        // If ESP32 rebooted and restarted frameId from 1 (or >1.5s since last UDP packet), reset watermark!
+        if (
+          (this._lastUdpPacketAt > 0 && now - this._lastUdpPacketAt > 1500) ||
+          (frameId < 16 && this._lastUdpFrameId > 32)
+        ) {
           this._lastUdpFrameId = 0;
           this._udpFrames.clear();
         }
+        this._lastUdpPacketAt = now;
         if (frameId <= this._lastUdpFrameId && this._lastUdpFrameId - frameId < 100000) return;
 
         let entry = this._udpFrames.get(frameId);
@@ -164,7 +168,6 @@ export class TunnelManager extends EventEmitter {
         if (entry.received === entry.total) {
           this._udpFrames.delete(frameId);
           this._lastUdpFrameId = frameId;
-          this._lastUdpFrameAt = now;
           const jpeg = Buffer.concat(entry.parts);
           if (jpeg.length > 4 && jpeg[0] === 0xff && jpeg[1] === 0xd8) {
             this.espInfo.last_seen_ms = now;
