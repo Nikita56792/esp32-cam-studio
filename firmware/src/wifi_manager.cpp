@@ -427,9 +427,9 @@ void startAsyncScan(uint32_t now) {
   }
   WiFi.scanDelete();
 
-  // Directed non-blocking active scan specifically for WIFI_SSID ("School")
-  // max_ms_per_chan=180ms (>= default active min 100ms) across all channels
-  int16_t ret = WiFi.scanNetworks(true, true, false, 180, 0, WIFI_SSID);
+  // Full active scan across all 2.4 GHz channels (300ms/ch) — directed SSID probes
+  // can miss enterprise APs on busy channels like ch 11.
+  int16_t ret = WiFi.scanNetworks(true, false, false, 300, 0, nullptr);
   if (ret == WIFI_SCAN_RUNNING) {
     s_phase = WIFI_PHASE_SCANNING;
     s_phaseStartedMs = now;
@@ -467,7 +467,9 @@ void beginPinnedConnect(const uint8_t* bssid, int32_t channel, int32_t rssi, uin
   wc.sta.pmf_cfg.capable = false;
   wc.sta.pmf_cfg.required = false;
 
-  bool useUnpinned = (s_connectAttempt % 2 == 0) || (bssid == nullptr) || (channel <= 0);
+  // Prefer pinned strongest BSSID first when we found a strong AP (e.g. -51 dBm ch 11),
+  // falling back to unpinned on alternating retries.
+  bool useUnpinned = (bssid == nullptr) || (channel <= 0) || (s_connectAttempt % 2 == 1);
   s_connectAttempt++;
 
   if (!useUnpinned) {
@@ -789,10 +791,24 @@ void wifiManagerTick() {
         s_lastUdpBeaconMs = now;
       }
 
-      // Periodic RSSI / channel / BSSID telemetry update
+      // Periodic RSSI / channel / BSSID telemetry update + weak-AP auto-roaming
       if (now - s_lastRssiPollMs >= WIFI_RSSI_POLL_MS) {
         s_lastRssiPollMs = now;
         updateWifiTelemetry();
+        static uint8_t s_weakRssiStreak = 0;
+        int8_t curRssi = WiFi.RSSI();
+        if (curRssi < -82 && curRssi != 0) {
+          s_weakRssiStreak++;
+          if (s_weakRssiStreak >= 5) {
+            s_weakRssiStreak = 0;
+            Serial.printf("[WiFi] Weak RSSI (%d dBm) sustained — roaming to stronger \"School\" AP\n",
+                          static_cast<int>(curRssi));
+            wifiForceReconnect();
+            break;
+          }
+        } else {
+          s_weakRssiStreak = 0;
+        }
       }
       break;
     }
