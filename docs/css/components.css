@@ -1220,6 +1220,24 @@ input[type="range"]::-moz-range-thumb:hover {
   transform: rotate(270deg) scale(var(--rot-scale, 0.75));
 }
 
+/* Timelapse Time-Duration Input Group & Presets */
+.duration-input-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 68px;
+  gap: 5px;
+  align-items: center;
+}
+
+.duration-input-group .input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.tl-presets .seg-btn {
+  font-size: 11px;
+  padding: 3px 4px;
+}
+
 #streamImg.hidden,
 #streamCanvas.hidden {
   display: none;

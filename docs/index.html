@@ -22,8 +22,8 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="css/tokens.css?v=4">
-  <link rel="stylesheet" href="css/components.css?v=4">
+  <link rel="stylesheet" href="css/tokens.css?v=5">
+  <link rel="stylesheet" href="css/components.css?v=5">
 </head>
 <body>
   <div class="studio-app">
@@ -535,13 +535,32 @@
             <div class="card-body">
               <div class="field-grid">
                 <div class="field">
-                  <label for="tlIntervalMs">Интервал (мс)</label>
-                  <input id="tlIntervalMs" class="input mono" type="number" min="500" max="3600000" step="500" value="5000">
+                  <label for="tlIntervalMs">Интервал (сек)</label>
+                  <input id="tlIntervalMs" class="input mono" type="number" data-unit="s" min="0.5" max="3600" step="0.5" value="5">
                 </div>
                 <div class="field">
-                  <label for="tlMaxFrames">Макс. кадров</label>
-                  <input id="tlMaxFrames" class="input mono" type="number" min="2" max="10000" value="120">
+                  <label for="tlDurationVal">Длительность съёмки</label>
+                  <div class="duration-input-group">
+                    <input id="tlDurationVal" class="input mono" type="number" min="1" max="10080" step="1" value="10">
+                    <select id="tlDurationUnit" class="select" aria-label="Единица длительности">
+                      <option value="60" selected>мин</option>
+                      <option value="3600">ч</option>
+                      <option value="1">сек</option>
+                      <option value="0">∞</option>
+                    </select>
+                  </div>
                 </div>
+              </div>
+              <div id="tlDurationPresets" class="segmented tl-presets" role="group" aria-label="Быстрый выбор длительности таймлапса">
+                <button type="button" class="seg-btn" data-dur-val="5" data-dur-unit="60">5 м</button>
+                <button type="button" class="seg-btn active" data-dur-val="10" data-dur-unit="60">10 м</button>
+                <button type="button" class="seg-btn" data-dur-val="30" data-dur-unit="60">30 м</button>
+                <button type="button" class="seg-btn" data-dur-val="1" data-dur-unit="3600">1 ч</button>
+                <button type="button" class="seg-btn" data-dur-val="4" data-dur-unit="3600">4 ч</button>
+                <button type="button" class="seg-btn" data-dur-val="0" data-dur-unit="0">∞</button>
+              </div>
+              <div id="tlSummaryBanner" class="info-banner mono">
+                10 мин · ~120 кадров · видео ~5.0 с при 24 FPS
               </div>
               <div class="field-grid">
                 <div class="field">
@@ -1028,6 +1047,6 @@
        ===================================================================== -->
   <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
 
-  <script type="module" src="js/app.js?v=4"></script>
+  <script type="module" src="js/app.js?v=5"></script>
 </body>
 </html>

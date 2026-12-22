@@ -330,7 +330,10 @@ export class RecorderController {
       btnTlToggle: null,
       tlIntervalMs: byId('tlIntervalMs'),
       tlMaxFrames: byId('tlMaxFrames'),
-      tlDuration: null,
+      tlDuration: byId('tlDurationVal'),
+      tlDurationUnit: byId('tlDurationUnit'),
+      tlDurationPresets: byId('tlDurationPresets'),
+      tlSummaryBanner: byId('tlSummaryBanner'),
       tlOutputFps: byId('tlOutputFps'),
       tlQuality: null,
       tlMode: byId('tlMode'),
@@ -407,6 +410,41 @@ export class RecorderController {
       e.preventDefault();
       this.stopTimelapse();
     });
+
+    // Live timelapse time-duration calculation & presets
+    const syncTlSummary = () => this._updateTimelapseSummary();
+    this.els.tlIntervalMs?.addEventListener('input', syncTlSummary);
+    this.els.tlDuration?.addEventListener('input', () => {
+      this._clearTlPresetHighlight();
+      syncTlSummary();
+    });
+    this.els.tlDurationUnit?.addEventListener('change', () => {
+      const unit = Number(this.els.tlDurationUnit.value) || 0;
+      if (this.els.tlDuration) {
+        this.els.tlDuration.disabled = unit === 0;
+      }
+      this._clearTlPresetHighlight();
+      syncTlSummary();
+    });
+    this.els.tlOutputFps?.addEventListener('input', syncTlSummary);
+    this.els.tlDurationPresets?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-dur-unit]');
+      if (!btn) return;
+      const val = Number(btn.dataset.durVal) || 0;
+      const unit = Number(btn.dataset.durUnit) || 0;
+      if (this.els.tlDurationUnit) {
+        this.els.tlDurationUnit.value = String(unit);
+      }
+      if (this.els.tlDuration) {
+        this.els.tlDuration.disabled = unit === 0;
+        if (unit > 0) this.els.tlDuration.value = String(val);
+      }
+      this.els.tlDurationPresets.querySelectorAll('[data-dur-unit]').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      syncTlSummary();
+    });
+    this._updateTimelapseSummary();
     this.els.btnTlToggle?.addEventListener('click', (e) => {
       e.preventDefault();
       this.toggleTimelapse();
@@ -664,31 +702,105 @@ export class RecorderController {
     };
   }
 
+  _clearTlPresetHighlight() {
+    this.els.tlDurationPresets?.querySelectorAll('[data-dur-unit]').forEach((b) => {
+      b.classList.remove('active');
+    });
+  }
+
+  _updateTimelapseSummary() {
+    const banner = this.els.tlSummaryBanner;
+    if (!banner) return;
+    const opts = this._readTimelapseOptions();
+    const intervalSec = (opts.interval_ms / 1000).toFixed(opts.interval_ms % 1000 === 0 ? 0 : 1);
+    if (opts.duration_s <= 0) {
+      banner.textContent = `Без лимита (∞) · кадр каждые ${intervalSec} с · стоп вручную`;
+      return;
+    }
+    const durLabel = this._formatHumanDuration(opts.duration_s);
+    const outSec = opts.max_frames / Math.max(1, opts.output_fps);
+    const outLabel = outSec >= 60 ? formatDuration(Math.round(outSec)) : `${outSec.toFixed(1)} с`;
+    banner.textContent = `${durLabel} · ~${opts.max_frames} кадр. · видео ~${outLabel} (${opts.output_fps} FPS)`;
+  }
+
+  _formatHumanDuration(totalSec) {
+    const s = Math.max(0, Math.round(Number(totalSec) || 0));
+    if (s === 0) return '∞';
+    if (s % 3600 === 0) return `${s / 3600} ч`;
+    if (s >= 3600) {
+      const h = Math.floor(s / 3600);
+      const m = Math.round((s % 3600) / 60);
+      return m > 0 ? `${h} ч ${m} мин` : `${h} ч`;
+    }
+    if (s % 60 === 0) return `${s / 60} мин`;
+    if (s >= 60) {
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m} мин ${r} с`;
+    }
+    return `${s} с`;
+  }
+
   _readTimelapseOptions(overrides = {}) {
     let intervalMs = overrides.interval_ms;
     if (intervalMs == null) {
       const el = this.els.tlIntervalMs;
       if (el) {
-        const raw = this._readFloat(el, 5000, 0.2, 86400000);
-        const isMs =
-          /ms$/i.test(el.id || '') ||
-          el.dataset?.unit === 'ms' ||
-          Number(el.min) >= 100 ||
-          raw >= 250;
-        intervalMs = Math.round(isMs ? raw : raw * 1000);
+        const unitAttr = (el.dataset?.unit || '').toLowerCase();
+        if (unitAttr === 's' || unitAttr === 'sec') {
+          const sec = this._readFloat(el, 5, 0.5, 3600);
+          intervalMs = Math.round(sec * 1000);
+        } else {
+          const raw = this._readFloat(el, 5000, 0.2, 86400000);
+          const isMs =
+            /ms$/i.test(el.id || '') ||
+            unitAttr === 'ms' ||
+            Number(el.min) >= 100 ||
+            raw >= 250;
+          intervalMs = Math.round(isMs ? raw : raw * 1000);
+        }
       } else {
         intervalMs = 5000;
       }
     }
-    intervalMs = Math.max(250, Math.round(intervalMs));
+    intervalMs = Math.max(500, Math.round(intervalMs));
+
+    // Read duration in seconds from time value + unit selector (or fallback to legacy tlMaxFrames)
+    let durationS = overrides.duration_s;
+    if (durationS == null) {
+      if (this.els.tlDurationUnit) {
+        const unitSec = Number(this.els.tlDurationUnit.value) || 0;
+        if (unitSec <= 0) {
+          durationS = 0; // Unlimited (∞)
+        } else {
+          const val = this._readFloat(this.els.tlDuration, 10, 1, 10080);
+          durationS = Math.min(604800, Math.max(1, Math.round(val * unitSec)));
+        }
+      } else if (this.els.tlDuration) {
+        durationS = this._readInt(this.els.tlDuration, 600, 0, 604800);
+      } else {
+        durationS = 0;
+      }
+    }
+
+    let maxFrames = overrides.max_frames;
+    if (maxFrames == null) {
+      if (this.els.tlDurationUnit) {
+        maxFrames = durationS > 0
+          ? Math.min(100000, Math.max(2, Math.ceil((durationS * 1000) / intervalMs)))
+          : 0;
+      } else {
+        maxFrames = this._readInt(this.els.tlMaxFrames, 120, 0, 100000);
+      }
+    }
 
     const flashEl = this.els.tlFlash;
     const flashEnabled = overrides.flash ?? this._readBool(flashEl, false);
 
     return {
       interval_ms: intervalMs,
-      max_frames: overrides.max_frames ?? this._readInt(this.els.tlMaxFrames, 120, 0, 100000),
-      duration_s: overrides.duration_s ?? this._readInt(this.els.tlDuration, 0, 0, 604800),
+      max_frames: maxFrames,
+      duration_s: durationS,
       output_fps: overrides.output_fps ?? this._readInt(this.els.tlOutputFps, 24, 1, 60),
       quality: overrides.quality ?? this._readInt(this.els.tlQuality, 10, 4, 63),
       mode: overrides.mode ?? (this.els.tlMode?.value || 'frames'),
@@ -1883,10 +1995,16 @@ export class RecorderController {
     }
     if (this.timelapse.active) {
       const tag = this._shortTargetLabel(this.timelapse.activeTarget);
+      const totalDur =
+        this.timelapse.duration_s > 0
+          ? this.timelapse.duration_s
+          : this.timelapse.maxFrames > 0 && this.timelapse.interval_ms > 0
+          ? Math.round((this.timelapse.maxFrames * this.timelapse.interval_ms) / 1000)
+          : 0;
       const progress =
-        this.timelapse.maxFrames > 0
-          ? `${this.timelapse.count}/${this.timelapse.maxFrames}`
-          : `${this.timelapse.count}f`;
+        totalDur > 0
+          ? `${formatDuration(this.timelapse.elapsed_s)}/${formatDuration(totalDur)}`
+          : `${formatDuration(this.timelapse.elapsed_s)} (${this.timelapse.count}f)`;
       parts.push(this.timelapse.compiling ? `TL ${tag} MP4...` : `TL ${tag} ${progress}`);
     }
 
@@ -2012,15 +2130,25 @@ export class RecorderController {
           : this.timelapse.activeTarget === 'local-bridge'
           ? 'Mac Bridge'
           : 'BrowserVault';
-      const progress =
+      const totalDur =
+        this.timelapse.duration_s > 0
+          ? this.timelapse.duration_s
+          : this.timelapse.maxFrames > 0 && this.timelapse.interval_ms > 0
+          ? Math.round((this.timelapse.maxFrames * this.timelapse.interval_ms) / 1000)
+          : 0;
+      const elapsed = formatDuration(this.timelapse.elapsed_s);
+      const timeStr =
+        totalDur > 0
+          ? `${elapsed} / ${formatDuration(totalDur)} (осталось ${formatDuration(Math.max(0, totalDur - this.timelapse.elapsed_s))})`
+          : `${elapsed} (∞)`;
+      const framesStr =
         this.timelapse.maxFrames > 0
-          ? `${this.timelapse.count} / ${this.timelapse.maxFrames} кадр.`
+          ? `${this.timelapse.count}/${this.timelapse.maxFrames} кадр.`
           : `${this.timelapse.count} кадр.`;
       const intervalStr = `${(this.timelapse.interval_ms / 1000).toFixed(1)} с`;
-      const elapsed = formatDuration(this.timelapse.elapsed_s);
 
       box.innerHTML =
-        `<div><strong>● Таймлапс (${escapeHtml(targetName)})</strong> — ${escapeHtml(progress)} · каждые ${escapeHtml(intervalStr)} · ${escapeHtml(elapsed)}</div>` +
+        `<div><strong>● Таймлапс (${escapeHtml(targetName)})</strong> — ${escapeHtml(timeStr)} · ${escapeHtml(framesStr)} · каждые ${escapeHtml(intervalStr)}</div>` +
         (this.timelapse.file
           ? `<div class="mono" style="opacity:0.8;font-size:0.85em;margin-top:2px;">${escapeHtml(this.timelapse.file)}</div>`
           : '');
