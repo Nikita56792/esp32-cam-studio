@@ -104,11 +104,10 @@ void applyMaxPerfRadioSettings() {
 }
 
 void applyConnectedNoSleep() {
-  // Only disable Wi-Fi modem sleep AFTER association & IP acquisition;
-  // boost TX power to 19.5 dBm once connected for maximum uplink video speed!
+  // 17 dBm gives clean battery-friendly current draw while maintaining full 802.11n speed!
   WiFi.setSleep(WIFI_PS_NONE);
   esp_wifi_set_ps(WIFI_PS_NONE);
-  WiFi.setTxPower(WIFI_POWER_19_5dBm);
+  WiFi.setTxPower(WIFI_POWER_17dBm);
   esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
 }
 
@@ -798,12 +797,12 @@ void wifiManagerTick() {
         updateWifiTelemetry();
         static uint8_t s_weakRssiStreak = 0;
         int8_t curRssi = WiFi.RSSI();
-        // If stuck on a distant school AP (< -74 dBm), roam to the nearby strong AP (-51 dBm)!
-        if (curRssi < -74 && curRssi != 0) {
+        // Only force-roam if signal is critically weak (< -88 dBm) so we don't drop stable -74..-84 dBm streams!
+        if (curRssi < -88 && curRssi != 0) {
           s_weakRssiStreak++;
-          if (s_weakRssiStreak >= 4) {
+          if (s_weakRssiStreak >= 5) {
             s_weakRssiStreak = 0;
-            Serial.printf("[WiFi] Weak RSSI (%d dBm) sustained — roaming to stronger \"School\" AP\n",
+            Serial.printf("[WiFi] Critically weak RSSI (%d dBm) — roaming to stronger \"School\" AP\n",
                           static_cast<int>(curRssi));
             wifiForceReconnect();
             break;

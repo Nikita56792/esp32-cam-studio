@@ -40,6 +40,8 @@ export class TunnelManager extends EventEmitter {
     this._udpAuthedPeers = new Map();
     this._udpFrames = new Map();
     this._lastUdpFrameId = 0;
+    this._lastUdpFrameAt = 0;
+    this._livenessTimer = null;
 
     this.espInfo = {
       connected: false,
@@ -56,12 +58,32 @@ export class TunnelManager extends EventEmitter {
 
   start() {
     this._startUdpVideoReceiver();
+    this._startLivenessWatchdog();
     if (process.env.BRIDGE_DISABLE_TUNNEL === '1') {
       console.log('[Tunnel] Cloudflared disabled via BRIDGE_DISABLE_TUNNEL=1');
       return;
     }
     this._stopping = false;
     this._spawnCloudflared();
+  }
+
+  _startLivenessWatchdog() {
+    if (this._livenessTimer) return;
+    this._livenessTimer = setInterval(() => {
+      if (!this._espWs || !this.espInfo.connected) return;
+      const age = Date.now() - (this.espInfo.last_seen_ms || 0);
+      if (age > 14000) {
+        console.warn(`[Tunnel] ESP32 uplink stale (${Math.round(age / 1000)}s without heartbeat) — closing zombie socket`);
+        const dead = this._espWs;
+        this._espWs = null;
+        this.espInfo.connected = false;
+        this._rejectAllRpcs('ESP32 uplink timed out');
+        try { dead.close(1001, 'Heartbeat timeout'); } catch {}
+        try { dead.socket?.destroy(); } catch {}
+        this.emit('status', this.getEspState());
+      }
+    }, 4000);
+    this._livenessTimer.unref?.();
   }
 
   _startUdpVideoReceiver() {
@@ -82,7 +104,13 @@ export class TunnelManager extends EventEmitter {
       if (msg[0] === 0x45 && msg[1] === 0x33 && msg[2] === 0x48 && msg[3] === 0x49) {
         const token = msg.subarray(4).toString('utf8').trim();
         if (token === this.pairToken) {
+          const wasKnown = this._udpAuthedPeers.has(peerKey);
           this._udpAuthedPeers.set(peerKey, Date.now());
+          // Reset frame-ID watermark on new NAT peer or after gap (handles ESP32 reboot!)
+          if (!wasKnown || (Date.now() - this._lastUdpFrameAt > 2000)) {
+            this._lastUdpFrameId = 0;
+            this._udpFrames.clear();
+          }
           const ack = Buffer.from('E3OK');
           sock.send(ack, rinfo.port, rinfo.address);
         }
@@ -96,10 +124,17 @@ export class TunnelManager extends EventEmitter {
         const authedAt = this._udpAuthedPeers.get(peerKey);
         if (!authedAt || Date.now() - authedAt > 60000) return;
 
+        const now = Date.now();
         const frameId = msg.readUInt32BE(4);
         const chunkIdx = msg[8];
         const totalChunks = msg[9];
         if (totalChunks === 0 || totalChunks > 64 || chunkIdx >= totalChunks) return;
+
+        // If ESP32 rebooted and restarted frameId from 1 (or >1.5s gap), reset watermark!
+        if (now - this._lastUdpFrameAt > 1500 || (frameId < 16 && this._lastUdpFrameId > 32)) {
+          this._lastUdpFrameId = 0;
+          this._udpFrames.clear();
+        }
         if (frameId <= this._lastUdpFrameId && this._lastUdpFrameId - frameId < 100000) return;
 
         let entry = this._udpFrames.get(frameId);
@@ -108,12 +143,11 @@ export class TunnelManager extends EventEmitter {
             total: totalChunks,
             received: 0,
             parts: new Array(totalChunks),
-            createdAt: Date.now(),
+            createdAt: now,
           };
           this._udpFrames.set(frameId, entry);
           // Prune stale incomplete frames
           if (this._udpFrames.size > 6) {
-            const now = Date.now();
             for (const [fid, f] of this._udpFrames.entries()) {
               if (fid < frameId - 4 || now - f.createdAt > 350) {
                 this._udpFrames.delete(fid);
@@ -130,9 +164,10 @@ export class TunnelManager extends EventEmitter {
         if (entry.received === entry.total) {
           this._udpFrames.delete(frameId);
           this._lastUdpFrameId = frameId;
+          this._lastUdpFrameAt = now;
           const jpeg = Buffer.concat(entry.parts);
           if (jpeg.length > 4 && jpeg[0] === 0xff && jpeg[1] === 0xd8) {
-            this.espInfo.last_seen_ms = Date.now();
+            this.espInfo.last_seen_ms = now;
             this.emit('frame', jpeg);
           }
         }
@@ -146,6 +181,10 @@ export class TunnelManager extends EventEmitter {
 
   stop() {
     this._stopping = true;
+    if (this._livenessTimer) {
+      clearInterval(this._livenessTimer);
+      this._livenessTimer = null;
+    }
     if (this._udpSocket) {
       try { this._udpSocket.close(); } catch {}
       this._udpSocket = null;
@@ -278,6 +317,9 @@ export class TunnelManager extends EventEmitter {
     this._espWs = ws;
     this.espInfo.connected = true;
     this.espInfo.last_seen_ms = Date.now();
+    // Reset UDP frame watermark on every new ESP32 uplink so post-reboot frames #1..N are never dropped!
+    this._lastUdpFrameId = 0;
+    this._udpFrames.clear();
     console.log(`[Tunnel] ESP32CAM-7F9D5C (${mac}) connected via WSS Reverse-Tunnel!`);
 
     if (this._streamWanted) {
