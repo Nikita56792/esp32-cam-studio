@@ -353,6 +353,8 @@ export class TunnelManager extends EventEmitter {
             this.espInfo.bssid = msg.bssid || this.espInfo.bssid;
             this.espInfo.rssi = typeof msg.rssi === 'number' ? msg.rssi : this.espInfo.rssi;
             this.espInfo.firmware = msg.firmware || this.espInfo.firmware;
+            // Reply with lightweight heartbeat ACK so ESP32 detects half-open NAT drops within 16s
+            ws.sendJson({ t: 'ack', ts: Date.now() });
             this.emit('status', this.getEspState());
           }
         } catch {

@@ -852,6 +852,7 @@ export class RecorderController {
 
       this._ensureTickTimer();
       this._renderAll();
+      this._notifyRecordingChange({ kind: 'video', target: this.video.activeTarget, active: true, file: this.video.file });
       return { ok: true, target: this.video.activeTarget, file: this.video.file };
     } catch (err) {
       const msg = err?.message || 'Не удалось начать запись видео';
@@ -1180,6 +1181,7 @@ export class RecorderController {
 
       this._ensureTickTimer();
       this._renderAll();
+      this._notifyRecordingChange({ kind: 'timelapse', target: this.timelapse.activeTarget, active: true, file: this.timelapse.file });
       return { ok: true, target: this.timelapse.activeTarget };
     } catch (err) {
       const msg = err?.message || 'Не удалось запустить таймлапс';
@@ -2053,7 +2055,23 @@ export class RecorderController {
     }
   }
 
+  _notifyRecordingChange(info) {
+    if (typeof this.opts?.onRecordingChange === 'function') {
+      try {
+        this.opts.onRecordingChange(info);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   _emitSavedEvent(kind, target, result) {
+    this._notifyRecordingChange({
+      kind,
+      target,
+      result,
+      active: Boolean(this.video.active || this.timelapse.active),
+    });
     if (typeof this.transport?.dispatchEvent === 'function') {
       try {
         this.transport.dispatchEvent(new CustomEvent('recording-saved', { detail: { kind, target, result } }));

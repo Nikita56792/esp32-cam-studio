@@ -17,6 +17,7 @@ const METRICS_WINDOW_MS = 2000;
 const INITIAL_BUFFER_BYTES = 131072; // 128 KB
 const MAX_BUFFER_BYTES = 2 * 1024 * 1024; // 2 MB safety cap
 const MAX_FETCH_FAILS_BEFORE_IMG_FALLBACK = 2;
+const HIDDEN_PAUSE_GRACE_MS = 12000; // Pause hidden background tab after 12s grace
 
 export class StreamEngine {
   /**
@@ -78,6 +79,9 @@ export class StreamEngine {
     this._reconnectTimer = null;
     this._watchdogTimer = null;
     this._hudTimer = null;
+    this._hiddenPauseTimer = null;
+    this._pausedByVisibility = false;
+    this._captureTracks = new Set();
     this._reconnectAttempts = 0;
     this._consecutiveFetchFails = 0;
     this._preferImgFallback = false;
@@ -219,7 +223,22 @@ export class StreamEngine {
     if (!canvas || typeof canvas.captureStream !== 'function') {
       return null;
     }
-    return typeof fps === 'number' ? canvas.captureStream(fps) : canvas.captureStream();
+    const stream = typeof fps === 'number' ? canvas.captureStream(fps) : canvas.captureStream();
+    if (stream && typeof stream.getVideoTracks === 'function') {
+      for (const track of stream.getVideoTracks()) {
+        this._captureTracks.add(track);
+        track.addEventListener?.('ended', () => this._captureTracks.delete(track), { once: true });
+      }
+    }
+    return stream;
+  }
+
+  _hasLiveCaptureTrack() {
+    for (const track of this._captureTracks) {
+      if (track.readyState === 'live') return true;
+      this._captureTracks.delete(track);
+    }
+    return false;
   }
 
   addFrameListener(fn) {
@@ -322,6 +341,7 @@ export class StreamEngine {
     this._running = false;
     this._connected = false;
     this._stalled = false;
+    this._pausedByVisibility = false;
     this._mode = 'idle';
     this._sessionId += 1;
 
@@ -368,6 +388,10 @@ export class StreamEngine {
     if (this._hudTimer) {
       clearInterval(this._hudTimer);
       this._hudTimer = null;
+    }
+    if (this._hiddenPauseTimer) {
+      clearTimeout(this._hiddenPauseTimer);
+      this._hiddenPauseTimer = null;
     }
   }
 
@@ -835,7 +859,7 @@ export class StreamEngine {
   // ---------------------------------------------------------------------------
 
   _watchdogTick() {
-    if (!this._running || this._reconnectTimer) return;
+    if (!this._running || this._reconnectTimer || this._pausedByVisibility) return;
     if (typeof document !== 'undefined' && document.hidden) return;
 
     const now = performance.now();
@@ -904,12 +928,52 @@ export class StreamEngine {
   }
 
   _handleVisibilityChange() {
-    if (!this._running || document.hidden) return;
-    if (this._mode === 'fetch' && this._lastFrameAt > 0) {
-      const silentMs = performance.now() - this._lastFrameAt;
-      if (silentMs >= this.stallTimeoutMs) {
-        this._triggerStallRecovery('Tab resumed after stream pause');
+    if (typeof document === 'undefined' || !this._running) return;
+
+    if (document.hidden) {
+      // Grace period before pausing background tab stream so quick tab switches stay seamless
+      if (!this._hiddenPauseTimer && !this._pausedByVisibility && !this._hasLiveCaptureTrack()) {
+        this._hiddenPauseTimer = setTimeout(() => {
+          this._hiddenPauseTimer = null;
+          if (!this._running || !document.hidden || this._hasLiveCaptureTrack()) return;
+          this._pausedByVisibility = true;
+          this._connected = false;
+          this._stalled = false;
+          this._sessionId += 1;
+          if (this._reconnectTimer) {
+            clearTimeout(this._reconnectTimer);
+            this._reconnectTimer = null;
+          }
+          this._abortFetch();
+          this._teardownImgFallback();
+          this._emitState('paused', 'Stream paused while tab is hidden');
+        }, HIDDEN_PAUSE_GRACE_MS);
       }
+      return;
+    }
+
+    // Tab returned to foreground
+    if (this._hiddenPauseTimer) {
+      clearTimeout(this._hiddenPauseTimer);
+      this._hiddenPauseTimer = null;
+    }
+
+    if (this._pausedByVisibility) {
+      this._pausedByVisibility = false;
+      this._reconnectAttempts = 0;
+      this._connect();
+      return;
+    }
+
+    const now = performance.now();
+    if (this._mode === 'fetch') {
+      if (this._lastFrameAt > 0 && now - this._lastFrameAt >= this.stallTimeoutMs) {
+        this._triggerStallRecovery('Tab resumed after stream pause');
+      } else if (!this._connected && !this._reconnectTimer && this._connectStartedAt > 0 && now - this._connectStartedAt >= this.connectTimeoutMs) {
+        this._triggerStallRecovery('Tab resumed after connect timeout');
+      }
+    } else if (this._mode === 'img' && !this._connected && !this._reconnectTimer) {
+      this._triggerStallRecovery('Tab resumed in <img> fallback');
     }
   }
 

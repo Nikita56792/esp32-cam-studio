@@ -1,8 +1,9 @@
 /**
- * HW-508 Audio Studio for ESP32-CAM Studio
- * - Hardware GPIO / Differential (+6dB) / Volume / Boost configuration
- * - Live Microphone Intercom (PTT & Continuous) with Web Audio DSP -> 8kHz uint8 PCM (512B / 64ms)
- * - Music / Audio File Streamer (MP3/WAV/OGG/M4A -> Loudness Maximizer + Piezo EQ -> 8kHz uint8 PCM)
+ * HW-508 / ES7148+PAM8403 Audio Studio for ESP32-CAM Studio
+ * - Global Master Speaker Volume Control (Topbar + Audio Tab unified, live push, multi-tab sync)
+ * - Hardware I2S Hi-Fi (16 kHz 16-bit PCM) / PWM HW-508 (8 kHz 8-bit PCM) configuration
+ * - Live Microphone Intercom (PTT & Continuous) with Web Audio DSP
+ * - Music / Audio File Streamer (MP3/WAV/OGG/M4A -> 16 kHz 16-bit I2S or 8 kHz 8-bit PWM)
  * - Real-time Oscilloscope (#audioScopeCanvas) & VU Meter (#micVuBar)
  * - Max-Loud Sirens, Melodies, Resonance Frequency Tuner & Interactive Piano
  */
@@ -110,13 +111,31 @@ export class AudioStudio {
     if (typeof opts === 'function') {
       this.toast = opts;
       this.log = () => {};
+      this._onVolumeChange = null;
+      this._onAudioClaim = null;
     } else {
       this.toast = opts.toast || opts.showToast || opts.onToast || (() => {});
       this.log = opts.log || opts.onLog || (() => {});
+      this._onVolumeChange = typeof opts.onVolumeChange === 'function' ? opts.onVolumeChange : null;
+      this._onAudioClaim = typeof opts.onAudioClaim === 'function' ? opts.onAudioClaim : null;
     }
 
     this._initialized = false;
     this._cfgDirtyUntil = 0;
+
+    // Global Master Volume state (Topbar + Audio Tab unified)
+    this._volume = 80;
+    this._muted = false;
+    this._preMuteVolume = 80;
+    this._volPushTimer = null;
+    this._volDirtyUntil = 0;
+    this._volDragging = false;
+
+    // Playback indicator state (for topbar #btnMasterStop & #masterVolWrap.is-playing)
+    this._espAudioActive = false;
+    this._localSynthActive = false;
+    this._synthStartedAt = 0;
+    this._synthTimer = null;
 
     // WebSocket + HTTP PCM fallback state
     this._ws = null;
@@ -142,14 +161,17 @@ export class AudioStudio {
     this._chunkPos = 0;
 
     // Music Streamer state
-    this._musicPcm = null; // Uint8Array @ 8000 Hz
+    this._musicPcm = null; // Int16Array @ 16000 Hz (i2s) or 8000 Hz (pwm)
+    this._musicRawBuffer = null; // Decoded AudioBuffer for backend re-render if needed
+    this._musicSampleRate = I2S_SAMPLE_RATE;
+    this._musicProcessedBackend = 'i2s';
     this._musicName = '';
     this._musicDurationS = 0;
     this._musicPlaying = false;
-    this._musicOffset = 0; // byte index in _musicPcm
+    this._musicOffset = 0; // sample index in _musicPcm
     this._musicTimer = null;
     this._musicNextTick = 0;
-    this._musicLastChunk = null;
+    this._musicLastChunk = null; // Uint8Array preview for oscilloscope & VU meter
 
     // Oscilloscope / VU animation
     this._rafId = null;
@@ -182,7 +204,14 @@ export class AudioStudio {
   _cacheElements() {
     const $ = (id) => document.getElementById(id);
     this.el = {
-      // HW-508 config
+      // Topbar Global Master Volume controls
+      masterVolWrap: $('masterVolWrap'),
+      btnMasterMute: $('btnMasterMute'),
+      rngMasterVol: $('rngMasterVol'),
+      valMasterVol: $('valMasterVol'),
+      btnMasterStop: $('btnMasterStop'),
+
+      // HW-508 / I2S config
       backendSel: $('audioBackendSel'),
       pinSel: $('audioPinSel'),
       diffPinSel: $('audioDiffPinSel'),
@@ -221,11 +250,15 @@ export class AudioStudio {
       btnStopAll: $('btnAudioStopAll'),
     };
 
+    if (this.el.backendSel && this.el.backendSel.value) {
+      this._audioBackend = this.el.backendSel.value === 'pwm' ? 'pwm' : 'i2s';
+    }
     if (this.el.rngToneFreq && !this.el.rngToneFreq.value) {
       this.el.rngToneFreq.value = '2700';
     }
     this._updateToneFreqLabel();
-    this._updateVolumeLabel();
+    this._syncVolumeUi();
+    this._updateMasterPlayingState();
     this._updateMicGainLabel();
   }
 
@@ -413,8 +446,9 @@ export class AudioStudio {
 
     // Fast path: open Binary WebSocket
     if (this._ws && this._ws.readyState === WebSocket.OPEN) {
-      // Backpressure guard: drop oldest/skip if socket queue exceeds ~8 chunks (512ms)
-      if (this._ws.bufferedAmount < CHUNK_SIZE * 8) {
+      // Backpressure guard: drop/skip if socket queue exceeds ~8 chunks (~512ms)
+      const maxBuffered = Math.max(chunk.byteLength * 8, CHUNK_SIZE * 8);
+      if (this._ws.bufferedAmount < maxBuffered) {
         try {
           this._ws.send(chunk);
           return;
@@ -441,7 +475,7 @@ export class AudioStudio {
   }
 
   // ---------------------------------------------------------------------------
-  // 1. HW-508 Hardware Configuration
+  // 1. Hardware Configuration & Global Master Volume Control
   // ---------------------------------------------------------------------------
 
   _bindHardwareConfig() {
@@ -449,6 +483,12 @@ export class AudioStudio {
       this._cfgDirtyUntil = Date.now() + 6000;
     };
 
+    if (this.el.backendSel) {
+      this.el.backendSel.addEventListener('change', () => {
+        markDirty();
+        this._audioBackend = this.el.backendSel.value === 'pwm' ? 'pwm' : 'i2s';
+      });
+    }
     if (this.el.pinSel) this.el.pinSel.addEventListener('change', markDirty);
     if (this.el.diffPinSel) this.el.diffPinSel.addEventListener('change', markDirty);
     if (this.el.chkDiff) this.el.chkDiff.addEventListener('change', markDirty);
@@ -456,33 +496,296 @@ export class AudioStudio {
       this.el.chkBoost.addEventListener('change', () => {
         markDirty();
         this._updateLiveMicGain();
+        this._scheduleVolumePush(false);
+        this._emitVolumeChange();
       });
     }
-    if (this.el.rngVol) {
-      this.el.rngVol.addEventListener('input', () => {
-        markDirty();
-        this._updateVolumeLabel();
-        this._updateLiveMicGain();
+
+    const bindVolSlider = (sliderEl) => {
+      if (!sliderEl) return;
+      const onStartDrag = () => {
+        this._volDragging = true;
+        this._volDirtyUntil = Date.now() + 3000;
+      };
+      const onEndDrag = () => {
+        if (this._volDragging) {
+          this._volDragging = false;
+          this._volDirtyUntil = Math.max(this._volDirtyUntil, Date.now() + 1800);
+        }
+      };
+
+      sliderEl.addEventListener('pointerdown', onStartDrag);
+      sliderEl.addEventListener('pointerup', onEndDrag);
+      sliderEl.addEventListener('pointercancel', onEndDrag);
+      sliderEl.addEventListener('change', onEndDrag);
+      sliderEl.addEventListener('input', () => {
+        const val = Number(sliderEl.value);
+        const max = Number(sliderEl.max) || 100;
+        const pct = max <= 1 ? Math.round(val * 100) : Math.round((val / max) * 100);
+        this.setMasterVolume(pct, {
+          muted: pct === 0,
+          push: true,
+          broadcast: true,
+        });
       });
+    };
+
+    bindVolSlider(this.el.rngVol);
+    bindVolSlider(this.el.rngMasterVol);
+
+    window.addEventListener('pointerup', () => {
+      if (this._volDragging) {
+        this._volDragging = false;
+        this._volDirtyUntil = Math.max(this._volDirtyUntil, Date.now() + 1800);
+      }
+    });
+
+    if (this.el.btnMasterMute) {
+      this.el.btnMasterMute.addEventListener('click', () => this.toggleMute());
     }
+
     if (this.el.btnSaveCfg) {
       this.el.btnSaveCfg.addEventListener('click', () => this.saveHardwareConfig());
     }
   }
 
+  _getEffectiveVolume() {
+    return this._muted ? 0 : clamp(Math.round(this._volume), 0, 100);
+  }
+
+  _syncVolumeUi() {
+    const effectiveVol = this._getEffectiveVolume();
+    const isMuted = this._muted || effectiveVol === 0;
+
+    if (this.el.rngVol) {
+      const max = Number(this.el.rngVol.max) || 100;
+      const scaled = max <= 1 ? (effectiveVol / 100) : Math.round((effectiveVol / 100) * max);
+      this.el.rngVol.value = String(scaled);
+    }
+    if (this.el.volVal) {
+      this.el.volVal.textContent = `${effectiveVol}%`;
+    }
+
+    if (this.el.rngMasterVol) {
+      const max = Number(this.el.rngMasterVol.max) || 100;
+      const scaled = max <= 1 ? (effectiveVol / 100) : Math.round((effectiveVol / 100) * max);
+      this.el.rngMasterVol.value = String(scaled);
+      this.el.rngMasterVol.setAttribute('aria-valuenow', String(effectiveVol));
+    }
+    if (this.el.valMasterVol) {
+      this.el.valMasterVol.textContent = `${effectiveVol}%`;
+    }
+
+    if (this.el.masterVolWrap) {
+      this.el.masterVolWrap.classList.toggle('is-muted', isMuted);
+    }
+    if (this.el.btnMasterMute) {
+      this.el.btnMasterMute.classList.toggle('is-muted', isMuted);
+      this.el.btnMasterMute.setAttribute('aria-pressed', String(isMuted));
+      this.el.btnMasterMute.title = isMuted ? 'Включить звук динамика (V)' : 'Выключить звук динамика (V)';
+    }
+  }
+
   _updateVolumeLabel() {
-    if (!this.el.rngVol || !this.el.volVal) return;
-    const val = Number(this.el.rngVol.value);
-    const max = Number(this.el.rngVol.max) || 100;
-    const pct = max <= 1 ? Math.round(val * 100) : Math.round((val / max) * 100);
-    this.el.volVal.textContent = `${pct}%`;
+    this._syncVolumeUi();
+  }
+
+  _emitVolumeChange(effectiveVol = this._getEffectiveVolume()) {
+    this._onVolumeChange?.({
+      volume: effectiveVol,
+      muted: Boolean(this._muted || effectiveVol === 0),
+      boost: this.el.chkBoost ? Boolean(this.el.chkBoost.checked) : true,
+    });
+  }
+
+  _scheduleVolumePush(immediate = false) {
+    if (this._volPushTimer) {
+      clearTimeout(this._volPushTimer);
+      this._volPushTimer = null;
+    }
+
+    const doPush = () => {
+      this._volPushTimer = null;
+      const cfg = this._getConfigPayload();
+      this._espJson('/api/audio/config', cfg, 'POST').catch((err) => {
+        this.log(`Live volume push failed: ${err?.message || err}`);
+      });
+    };
+
+    if (immediate) {
+      doPush();
+    } else {
+      this._volPushTimer = setTimeout(doPush, 160);
+    }
+  }
+
+  setMasterVolume(vol, { muted = false, push = true, broadcast = true, immediate = false } = {}) {
+    const parsed = Number(vol);
+    const clamped = Number.isFinite(parsed) ? clamp(Math.round(parsed), 0, 100) : this._volume;
+
+    if (muted) {
+      if (!this._muted && this._volume > 0) {
+        this._preMuteVolume = Math.max(10, this._volume);
+      }
+      this._muted = true;
+      if (clamped > 0) {
+        this._preMuteVolume = Math.max(10, clamped);
+      }
+      this._volume = clamped;
+    } else {
+      this._muted = clamped === 0;
+      this._volume = clamped;
+      if (clamped > 0) {
+        this._preMuteVolume = Math.max(10, clamped);
+      }
+    }
+
+    this._volDirtyUntil = Date.now() + 2500;
+    this._syncVolumeUi();
+    this._updateLiveMicGain();
+
+    const effectiveVol = this._getEffectiveVolume();
+    if (push) {
+      this._scheduleVolumePush(immediate);
+    }
+    if (broadcast) {
+      this._emitVolumeChange(effectiveVol);
+    }
+    return effectiveVol;
+  }
+
+  toggleMute() {
+    if (this._muted || this._getEffectiveVolume() === 0) {
+      const restore = clamp(Math.round(this._preMuteVolume || 80), 10, 100);
+      this._muted = false;
+      this._volume = restore;
+      this._preMuteVolume = restore;
+    } else {
+      this._preMuteVolume = Math.max(10, this._volume);
+      this._muted = true;
+    }
+
+    this._volDirtyUntil = Date.now() + 2500;
+    this._syncVolumeUi();
+    this._updateLiveMicGain();
+
+    const effectiveVol = this._getEffectiveVolume();
+    this._scheduleVolumePush(true);
+    this._emitVolumeChange(effectiveVol);
+    return this._muted;
+  }
+
+  adjustVolume(delta) {
+    const step = Number(delta) || 0;
+    const next = clamp(this._getEffectiveVolume() + step, 0, 100);
+    return this.setMasterVolume(next, {
+      muted: next === 0,
+      push: true,
+      broadcast: true,
+    });
+  }
+
+  applyRemoteVolume({ volume, muted, boost } = {}) {
+    if (this._volPushTimer) {
+      clearTimeout(this._volPushTimer);
+      this._volPushTimer = null;
+    }
+    if (typeof boost === 'boolean' && this.el.chkBoost) {
+      this.el.chkBoost.checked = boost;
+    }
+
+    const hasVol = typeof volume === 'number' && Number.isFinite(volume);
+    const clamped = hasVol ? clamp(Math.round(volume), 0, 100) : this._volume;
+    const nextMuted = typeof muted === 'boolean' ? muted : clamped === 0;
+
+    if (nextMuted) {
+      if (!this._muted && this._volume > 0) {
+        this._preMuteVolume = Math.max(10, this._volume);
+      }
+      this._muted = true;
+      if (clamped > 0) {
+        this._preMuteVolume = Math.max(10, clamped);
+      }
+      this._volume = clamped;
+    } else {
+      this._muted = false;
+      this._volume = clamped;
+      if (clamped > 0) {
+        this._preMuteVolume = Math.max(10, clamped);
+      }
+    }
+
+    // Prevent an in-flight /api/status poll from briefly reverting the synced state
+    this._volDirtyUntil = Date.now() + 2000;
+    this._syncVolumeUi();
+    this._updateLiveMicGain();
+  }
+
+  yieldAudioLock(ownerTabId) {
+    let yielded = false;
+    if (this._micActive) {
+      this.stopMic(false);
+      yielded = true;
+    }
+    if (this._musicPlaying) {
+      this.stopMusic(false);
+      yielded = true;
+    }
+    if (yielded) {
+      this._closeAudioWs();
+      this._updateMasterPlayingState();
+      this.log(`Yielded local audio lock to sibling tab${ownerTabId ? ` (${ownerTabId})` : ''}`);
+      this.toast('Аудиопоток передан другой вкладке', 'info');
+    }
+    return yielded;
+  }
+
+  _isAnyAudioPlaying() {
+    return Boolean(
+      this._micActive ||
+      this._musicPlaying ||
+      this._localSynthActive ||
+      this._espAudioActive
+    );
+  }
+
+  _markLocalSynthActive(durationMs = 5000) {
+    this._localSynthActive = true;
+    this._synthStartedAt = Date.now();
+    if (this._synthTimer) {
+      clearTimeout(this._synthTimer);
+      this._synthTimer = null;
+    }
+    const timeoutMs = clamp(Math.round(durationMs) + 500, 600, 20000);
+    this._synthTimer = setTimeout(() => {
+      this._synthTimer = null;
+      this._localSynthActive = false;
+      this._updateMasterPlayingState();
+    }, timeoutMs);
+    this._updateMasterPlayingState();
+  }
+
+  _clearLocalSynthActive() {
+    this._localSynthActive = false;
+    if (this._synthTimer) {
+      clearTimeout(this._synthTimer);
+      this._synthTimer = null;
+    }
+    this._updateMasterPlayingState();
+  }
+
+  _updateMasterPlayingState() {
+    const playing = this._isAnyAudioPlaying();
+    if (this.el.btnMasterStop) {
+      this.el.btnMasterStop.classList.toggle('hidden', !playing);
+    }
+    if (this.el.masterVolWrap) {
+      this.el.masterVolWrap.classList.toggle('is-playing', playing);
+    }
   }
 
   _getNormalizedVolume() {
-    if (!this.el.rngVol) return 1.0;
-    const val = Number(this.el.rngVol.value);
-    const max = Number(this.el.rngVol.max) || 100;
-    return clamp(val / max, 0, 1);
+    return clamp(this._getEffectiveVolume() / 100, 0, 1);
   }
 
   _getActiveSampleRate() {
@@ -494,15 +797,13 @@ export class AudioStudio {
   }
 
   _getConfigPayload() {
-    const backend = this.el.backendSel ? String(this.el.backendSel.value || 'i2s') : 'i2s';
+    const backend = this.el.backendSel ? String(this.el.backendSel.value || 'i2s') : this._audioBackend;
     this._audioBackend = backend === 'pwm' ? 'pwm' : 'i2s';
     const pin = this.el.pinSel ? parseInt(this.el.pinSel.value, 10) : 13;
     const diffPin = this.el.diffPinSel ? parseInt(this.el.diffPinSel.value, 10) : 12;
     const differential = this.el.chkDiff ? Boolean(this.el.chkDiff.checked) : false;
     const boost = this.el.chkBoost ? Boolean(this.el.chkBoost.checked) : true;
-    const volMax = this.el.rngVol ? (Number(this.el.rngVol.max) || 100) : 100;
-    const volRaw = this.el.rngVol ? Number(this.el.rngVol.value) : 100;
-    const volume = volMax <= 1 ? Math.round(volRaw * 100) : Math.round((volRaw / volMax) * 100);
+    const volume = this._getEffectiveVolume();
 
     return {
       backend: this._audioBackend,
@@ -516,11 +817,17 @@ export class AudioStudio {
   }
 
   async saveHardwareConfig() {
+    if (this._volPushTimer) {
+      clearTimeout(this._volPushTimer);
+      this._volPushTimer = null;
+    }
     const cfg = this._getConfigPayload();
     try {
       if (this.el.btnSaveCfg) this.el.btnSaveCfg.disabled = true;
       await this._espJson('/api/audio/config', cfg, 'POST');
       this._cfgDirtyUntil = 0;
+      this._volDirtyUntil = Date.now() + 1500;
+      this._emitVolumeChange(cfg.volume);
       const modeLabel =
         cfg.backend === 'i2s'
           ? 'ES7148+PAM8403 I2S Hi-Fi (16 кГц)'
@@ -546,12 +853,49 @@ export class AudioStudio {
     if (this.el.bufPct && typeof a.buffer_pct === 'number') {
       this.el.bufPct.textContent = `${Math.round(a.buffer_pct)}%`;
     }
-    if (this.el.micStatus && !this._micActive && !this._musicPlaying && a.mode) {
-      this.el.micStatus.textContent = a.mode;
+    if (typeof a.mode === 'string') {
+      const remoteActive =
+        a.mode !== 'idle' &&
+        a.mode !== 'off' &&
+        a.mode !== 'stopped' &&
+        a.mode !== '';
+      this._espAudioActive = remoteActive;
+      if (!remoteActive && Date.now() - this._synthStartedAt > 1200) {
+        this._clearLocalSynthActive();
+      } else {
+        this._updateMasterPlayingState();
+      }
+      if (this.el.micStatus && !this._micActive && !this._musicPlaying && a.mode) {
+        this.el.micStatus.textContent = a.mode;
+      }
     }
 
-    // Do not overwrite user inputs while they are actively editing
-    if (Date.now() < this._cfgDirtyUntil) return;
+    const now = Date.now();
+
+    // Sync volume from ESP32 only when user is NOT actively dragging or waiting on a push
+    const volBusy =
+      this._volDragging ||
+      now < this._volDirtyUntil ||
+      this._volPushTimer !== null;
+
+    if (!volBusy && typeof a.volume === 'number' && Number.isFinite(a.volume)) {
+      const espVol = clamp(Math.round(a.volume), 0, 100);
+      if (espVol === 0) {
+        if (!this._muted && this._volume > 0) {
+          this._preMuteVolume = Math.max(10, this._volume);
+        }
+        this._muted = true;
+        this._volume = 0;
+      } else {
+        this._muted = false;
+        this._volume = espVol;
+        this._preMuteVolume = Math.max(10, espVol);
+      }
+      this._syncVolumeUi();
+    }
+
+    // Do not overwrite user hardware config inputs while they are actively editing
+    if (now < this._cfgDirtyUntil) return;
 
     if (this.el.backendSel && typeof a.backend === 'string' && document.activeElement !== this.el.backendSel) {
       this.el.backendSel.value = a.backend;
@@ -568,12 +912,6 @@ export class AudioStudio {
     }
     if (this.el.chkBoost && typeof a.boost === 'boolean') {
       this.el.chkBoost.checked = a.boost;
-    }
-    if (this.el.rngVol && typeof a.volume === 'number' && document.activeElement !== this.el.rngVol) {
-      const max = Number(this.el.rngVol.max) || 100;
-      const scaled = max <= 1 ? (a.volume / 100) : Math.round((a.volume / 100) * max);
-      this.el.rngVol.value = String(scaled);
-      this._updateVolumeLabel();
     }
   }
 
@@ -682,6 +1020,7 @@ export class AudioStudio {
 
     this._micActive = true;
     this._micMode = mode;
+    this._onAudioClaim?.(mode);
     this._setMicUiState(true, mode);
 
     try {
@@ -757,14 +1096,16 @@ export class AudioStudio {
       compressor.connect(gainNode);
       gainNode.connect(analyser);
 
-      // 6. Downsample to 8000 Hz uint8 PCM in 512-byte chunks (64ms)
+      // 6. Resample to 16000 Hz int16 PCM (I2S) or 8000 Hz uint8 PCM (PWM) in 64ms chunks
       this._resampleCarry = 0;
       this._chunkPos = 0;
       await this._attachMicCaptureNode(ctx, analyser);
 
-      this.log(`Mic intercom started (${mode}, ${ctx.sampleRate}Hz -> 8000Hz uint8 PCM)`);
+      const sr = this._getActiveSampleRate();
+      const fmtLabel = this._audioBackend === 'i2s' ? '16 kHz 16-bit I2S Hi-Fi' : '8 kHz 8-bit PWM';
+      this.log(`Mic intercom started (${mode}, ${ctx.sampleRate}Hz -> ${sr}Hz ${this._audioBackend})`);
       if (mode === 'continuous') {
-        this.toast('Микрофонный интерком активен (8 kHz PCM -> HW-508)', 'info');
+        this.toast(`Микрофонный интерком активен (${fmtLabel})`, 'info');
       }
     } catch (err) {
       this.stopMic(false);
@@ -904,6 +1245,7 @@ export class AudioStudio {
         : 'Микрофон выключен';
       this.el.micStatus.classList.toggle('is-live', active);
     }
+    this._updateMasterPlayingState();
   }
 
   // ---------------------------------------------------------------------------
@@ -971,9 +1313,10 @@ export class AudioStudio {
       if (progressBar.tagName === 'INPUT') {
         progressBar.addEventListener('input', () => {
           if (!this._musicPcm) return;
+          const chunkSamples = this._getActiveChunkSamples();
           const max = Number(progressBar.max) || 100;
           const pct = clamp(Number(progressBar.value) / max, 0, 1);
-          this._musicOffset = Math.floor((pct * this._musicPcm.length) / CHUNK_SIZE) * CHUNK_SIZE;
+          this._musicOffset = Math.floor((pct * this._musicPcm.length) / chunkSamples) * chunkSamples;
           this._updateMusicUi();
         });
       } else {
@@ -981,10 +1324,11 @@ export class AudioStudio {
         seekHost.style.cursor = 'pointer';
         seekHost.addEventListener('click', (e) => {
           if (!this._musicPcm) return;
+          const chunkSamples = this._getActiveChunkSamples();
           const rect = seekHost.getBoundingClientRect();
           if (rect.width <= 0) return;
           const pct = clamp((e.clientX - rect.left) / rect.width, 0, 1);
-          this._musicOffset = Math.floor((pct * this._musicPcm.length) / CHUNK_SIZE) * CHUNK_SIZE;
+          this._musicOffset = Math.floor((pct * this._musicPcm.length) / chunkSamples) * chunkSamples;
           this._updateMusicUi();
         });
       }
@@ -1012,35 +1356,44 @@ export class AudioStudio {
         decodeCtx.close().catch(() => {});
       }
 
-      // Apply Piezo EQ + Loudness Maximizer in OfflineAudioContext
-      const pcm = await this._processBufferForPiezo(decoded);
+      this._musicRawBuffer = decoded;
+      const targetRate = this._getActiveSampleRate();
+      const pcm = await this._processBufferForPiezo(decoded, targetRate);
       this._musicPcm = pcm;
-      this._musicDurationS = pcm.length / this._getActiveSampleRate();
+      this._musicSampleRate = targetRate;
+      this._musicProcessedBackend = this._audioBackend;
+      this._musicDurationS = pcm.length / targetRate;
       this._musicOffset = 0;
 
+      const modeTag = this._audioBackend === 'i2s' ? '16 kHz Hi-Fi' : '8 kHz PWM';
       if (this.el.musicFileName) {
-        this.el.musicFileName.textContent = `${file.name} (${formatTime(this._musicDurationS)})`;
+        this.el.musicFileName.textContent = `${file.name} (${formatTime(this._musicDurationS)} · ${modeTag})`;
       }
       if (this.el.dropZone) {
         const label = this.el.dropZone.querySelector('.drop-label, .drop-title, span, p');
         if (label && !this.el.musicFileName) {
-          label.textContent = `${file.name} — ${formatTime(this._musicDurationS)} (8 kHz PCM готов)`;
+          label.textContent = `${file.name} — ${formatTime(this._musicDurationS)} (${modeTag} PCM готов)`;
         }
       }
 
       this._updateMusicUi();
-      this.toast(`Готово к трансляции: ${file.name} (${formatTime(this._musicDurationS)})`, 'success');
-      this.log(`Decoded audio "${file.name}": ${pcm.length} bytes @ 8kHz (${this._musicDurationS.toFixed(1)}s)`);
+      this.toast(`Готово к трансляции: ${file.name} (${formatTime(this._musicDurationS)}, ${modeTag})`, 'success');
+      this.log(`Decoded audio "${file.name}": ${pcm.length} samples @ ${targetRate}Hz (${this._audioBackend}, ${this._musicDurationS.toFixed(1)}s)`);
     } catch (err) {
       this._musicPcm = null;
+      this._musicRawBuffer = null;
       if (this.el.timeText) this.el.timeText.textContent = '00:00 / 00:00';
       this.toast(`Не удалось декодировать аудио: ${err.message}`, 'error');
     }
   }
 
-  async _processBufferForPiezo(audioBuffer) {
+  async _processBufferForPiezo(audioBuffer, targetRateOverride = null) {
     const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     const duration = audioBuffer.duration;
+    const targetRate = targetRateOverride || this._getActiveSampleRate();
+    const usePiezoEq =
+      this._audioBackend === 'pwm' ||
+      (this.el.chkPiezoEq ? Boolean(this.el.chkPiezoEq.checked) : false);
 
     // Mix down to mono first
     const monoLen = audioBuffer.length;
@@ -1053,9 +1406,10 @@ export class AudioStudio {
       }
     }
 
-    // Try rendering directly at 8000 Hz; fallback to 24000 Hz if browser restricts sample rate
+    // Try rendering directly at targetRate (16000 Hz for I2S Hi-Fi, 8000 Hz for PWM);
+    // fallback to audioBuffer.sampleRate if browser restricts OfflineAudioContext sampleRate
     let rendered;
-    let renderRate = TARGET_SAMPLE_RATE;
+    let renderRate = targetRate;
     const tryRender = async (rate) => {
       const frames = Math.max(1, Math.ceil(duration * rate));
       const offline = new OfflineCtx(1, frames, rate);
@@ -1065,37 +1419,37 @@ export class AudioStudio {
       const src = offline.createBufferSource();
       src.buffer = srcBuf;
 
-      // Highpass 350 Hz (cut inaudible bass that distorts piezo)
+      // Highpass: 350 Hz for piezo buzzer, gentle 60 Hz sub-bass protection for I2S speaker
       const hp = offline.createBiquadFilter();
       hp.type = 'highpass';
-      hp.frequency.value = 350;
+      hp.frequency.value = usePiezoEq ? 350 : 60;
       hp.Q.value = 0.707;
 
-      // Piezo resonance peak +10 dB @ 2500 Hz
+      // Piezo resonance peak +10 dB @ 2500 Hz (0 dB flat in I2S Hi-Fi mode)
       const peak = offline.createBiquadFilter();
       peak.type = 'peaking';
       peak.frequency.value = 2500;
       peak.Q.value = 1.2;
-      peak.gain.value = 10;
+      peak.gain.value = usePiezoEq ? 10 : 0;
 
-      // Presence boost @ 1600 Hz
+      // Presence boost @ 1600 Hz (0 dB flat in I2S Hi-Fi mode)
       const mid = offline.createBiquadFilter();
       mid.type = 'peaking';
       mid.frequency.value = 1600;
       mid.Q.value = 1.0;
-      mid.gain.value = 4;
+      mid.gain.value = usePiezoEq ? 4 : 0;
 
-      // Loudness maximizer compressor
+      // Dynamics compressor (aggressive loudness maximizer for piezo, clean leveling for I2S Hi-Fi)
       const comp = offline.createDynamicsCompressor();
-      comp.threshold.value = -26;
-      comp.knee.value = 10;
-      comp.ratio.value = 12;
-      comp.attack.value = 0.002;
-      comp.release.value = 0.06;
+      comp.threshold.value = usePiezoEq ? -26 : -18;
+      comp.knee.value = usePiezoEq ? 10 : 16;
+      comp.ratio.value = usePiezoEq ? 12 : 4;
+      comp.attack.value = 0.003;
+      comp.release.value = usePiezoEq ? 0.06 : 0.12;
 
       // Makeup gain
       const makeup = offline.createGain();
-      makeup.gain.value = 2.4;
+      makeup.gain.value = usePiezoEq ? 2.4 : 1.35;
 
       src.connect(hp);
       hp.connect(mid);
@@ -1108,24 +1462,23 @@ export class AudioStudio {
       return await offline.startRendering();
     };
 
-    const targetRate = this._getActiveSampleRate();
     try {
       rendered = await tryRender(targetRate);
       renderRate = targetRate;
     } catch {
-      renderRate = Math.min(24000, audioBuffer.sampleRate);
+      renderRate = audioBuffer.sampleRate || 44100;
       rendered = await tryRender(renderRate);
     }
 
     const ch0 = rendered.getChannelData(0);
 
-    // Peak normalization before soft-clip quantization
+    // Peak normalization before soft-clip quantization to Int16Array
     let peakVal = 0.001;
     for (let i = 0; i < ch0.length; i++) {
       const a = Math.abs(ch0[i]);
       if (a > peakVal) peakVal = a;
     }
-    const boost = this.el.chkBoost && this.el.chkBoost.checked ? 1.35 : 1.0;
+    const boost = this.el.chkBoost && this.el.chkBoost.checked ? (usePiezoEq ? 1.35 : 1.12) : 1.0;
     const normGain = (1.0 / peakVal) * boost;
 
     return floatToInt16Pcm(ch0, renderRate, targetRate, normGain);
@@ -1135,11 +1488,28 @@ export class AudioStudio {
     if (!this._musicPcm || this._musicPcm.length === 0) return;
     if (this._micActive) this.stopMic(false);
 
+    // If audio backend (i2s <-> pwm) changed since decode, re-render at the active sample rate
+    const activeRate = this._getActiveSampleRate();
+    if (
+      this._musicRawBuffer &&
+      (this._musicSampleRate !== activeRate || this._musicProcessedBackend !== this._audioBackend)
+    ) {
+      const progressRatio = this._musicPcm.length > 0 ? this._musicOffset / this._musicPcm.length : 0;
+      const pcm = await this._processBufferForPiezo(this._musicRawBuffer, activeRate);
+      this._musicPcm = pcm;
+      this._musicSampleRate = activeRate;
+      this._musicProcessedBackend = this._audioBackend;
+      this._musicDurationS = pcm.length / activeRate;
+      const chunkSamples = this._getActiveChunkSamples();
+      this._musicOffset = Math.floor((progressRatio * pcm.length) / chunkSamples) * chunkSamples;
+    }
+
     if (this._musicOffset >= this._musicPcm.length) {
       this._musicOffset = 0;
     }
 
     this._musicPlaying = true;
+    this._onAudioClaim?.('music');
     this._updateMusicUi();
 
     await this._ensureAudioWs();
@@ -1151,7 +1521,7 @@ export class AudioStudio {
 
     this._musicNextTick = performance.now() + CHUNK_INTERVAL_MS;
     this._scheduleMusicTick();
-    this.log(`Music streaming started: ${this._musicName}`);
+    this.log(`Music streaming started: ${this._musicName} (${this._musicSampleRate}Hz ${this._audioBackend})`);
   }
 
   _scheduleMusicTick() {
@@ -1179,7 +1549,8 @@ export class AudioStudio {
       return;
     }
 
-    const chunkSamples = this._getActiveChunkSamples();
+    const isI2s = this._audioBackend === 'i2s';
+    const chunkSamples = this._getActiveChunkSamples(); // 1024 @ 16kHz (i2s) or 512 @ 8kHz (pwm) = 64ms
     const end = Math.min(this._musicOffset + chunkSamples, this._musicPcm.length);
     let slice;
     if (end - this._musicOffset === chunkSamples) {
@@ -1189,9 +1560,19 @@ export class AudioStudio {
       slice.set(this._musicPcm.subarray(this._musicOffset, end), 0);
     }
 
-    const wire = packPcmWireFrame(slice, this._audioBackend === 'i2s');
+    const wire = packPcmWireFrame(slice, isI2s);
     this._musicOffset = end;
-    this._musicLastChunk = wire;
+
+    // Build clean uint8 preview for oscilloscope & VU meter regardless of 16-bit I2S / 8-bit PWM
+    const scopeLen = Math.min(256, slice.length);
+    const scopeStep = slice.length / scopeLen;
+    const preview = new Uint8Array(scopeLen);
+    for (let i = 0; i < scopeLen; i++) {
+      const s = slice[Math.floor(i * scopeStep)];
+      preview[i] = clamp(((s + 32768) >> 8), 0, 255);
+    }
+    this._musicLastChunk = preview;
+
     this._sendPcmChunk(wire);
     this._updateMusicUi();
   }
@@ -1226,7 +1607,7 @@ export class AudioStudio {
   }
 
   _updateMusicUi() {
-    const sr = this._getActiveSampleRate();
+    const sr = this._musicSampleRate || this._getActiveSampleRate();
     const curS = this._musicOffset / sr;
     const durS = this._musicDurationS || 0;
     const pct = durS > 0 ? clamp((curS / durS) * 100, 0, 100) : 0;
@@ -1264,6 +1645,7 @@ export class AudioStudio {
     } else if (this.el.micStatus && !this._micActive && !this._musicPlaying) {
       this.el.micStatus.textContent = 'Микрофон выключен';
     }
+    this._updateMasterPlayingState();
   }
 
   // ---------------------------------------------------------------------------
@@ -1300,10 +1682,12 @@ export class AudioStudio {
     }
 
     try {
+      this._markLocalSynthActive(preset.duration_ms || 6000);
       await this._espJson('/api/audio/siren', preset, 'POST');
       this.toast(`Сирена запущена: ${pattern.toUpperCase()}`, 'info');
       this.log(`Siren triggered: ${JSON.stringify(preset)}`);
     } catch (err) {
+      this._clearLocalSynthActive();
       this.toast(`Ошибка сирены: ${err.message}`, 'error');
     }
   }
@@ -1313,10 +1697,12 @@ export class AudioStudio {
     if (this._musicPlaying) this.stopMusic(false);
 
     try {
+      this._markLocalSynthActive(12000);
       await this._espJson('/api/audio/siren', { melody }, 'POST');
       this.toast(`Мелодия: ${melody}`, 'info');
       this.log(`Melody triggered: ${melody}`);
     } catch (err) {
+      this._clearLocalSynthActive();
       this.toast(`Ошибка мелодии: ${err.message}`, 'error');
     }
   }
@@ -1373,14 +1759,17 @@ export class AudioStudio {
 
   async playTone(freq, durationMs = 600) {
     const differential = this.el.chkDiff ? Boolean(this.el.chkDiff.checked) : false;
+    const clampedDur = clamp(Math.round(durationMs), 50, 15000);
     try {
+      this._markLocalSynthActive(clampedDur);
       await this._espJson('/api/audio/tone', {
         freq: clamp(Math.round(freq), 100, 10000),
-        duration_ms: clamp(Math.round(durationMs), 50, 15000),
+        duration_ms: clampedDur,
         duty: 50,
         differential,
       }, 'POST');
     } catch (err) {
+      this._clearLocalSynthActive();
       this.toast(`Ошибка тона: ${err.message}`, 'error');
     }
   }
@@ -1467,6 +1856,8 @@ export class AudioStudio {
         keyEl.classList.remove('active', 'pressed');
         if (this._activePianoFreq === freq) {
           this._activePianoFreq = null;
+          this._espAudioActive = false;
+          this._clearLocalSynthActive();
           this._espJson('/api/audio/stop', {}, 'POST').catch(() => {});
         }
       };
@@ -1486,6 +1877,9 @@ export class AudioStudio {
     if (this.el.btnStopAll) {
       this.el.btnStopAll.addEventListener('click', () => this.stopAll());
     }
+    if (this.el.btnMasterStop) {
+      this.el.btnMasterStop.addEventListener('click', () => this.stopAll());
+    }
   }
 
   async stopAll() {
@@ -1493,11 +1887,13 @@ export class AudioStudio {
     this.stopMusic(false);
     this._closeAudioWs();
     this._activePianoFreq = null;
+    this._espAudioActive = false;
+    this._clearLocalSynthActive();
     this._setVuLevel(0);
 
     try {
       await this._espJson('/api/audio/stop', {}, 'POST');
-      this.toast('Аудио HW-508 остановлено', 'info');
+      this.toast('Аудио остановлено', 'info');
       this.log('All audio stopped');
     } catch (err) {
       this.toast(`Ошибка остановки аудио: ${err.message}`, 'error');
@@ -1647,6 +2043,14 @@ export class AudioStudio {
     this.stopMic(false);
     this.stopMusic(false);
     this._closeAudioWs();
+    if (this._volPushTimer) {
+      clearTimeout(this._volPushTimer);
+      this._volPushTimer = null;
+    }
+    if (this._synthTimer) {
+      clearTimeout(this._synthTimer);
+      this._synthTimer = null;
+    }
     if (this._rafId) {
       cancelAnimationFrame(this._rafId);
       this._rafId = null;

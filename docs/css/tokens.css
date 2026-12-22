@@ -1,108 +1,123 @@
 /* ==========================================================================
-   ESP32-CAM Studio // 7F9D5C — Design System Tokens
-   Dark Cyber-Studio Theme (Obsidian + Glass + Electric Cyan)
+   ESP32-CAM Studio // 7F9D5C — Apple HIG Design System Tokens
+   macOS Sequoia / iOS 18 — Compact Scale with Dark & Light Themes
    ========================================================================== */
 
-:root {
-  /* Color Palette — Obsidian Surfaces */
-  --bg-canvas: #090b10;
-  --bg-obsidian: #090b10;
-  --bg-surface: #0e121b;
-  --bg-surface-elevated: #141926;
-  --bg-surface-hover: #1a2132;
-  --bg-input: rgba(9, 12, 19, 0.88);
-  --bg-glass: rgba(18, 22, 33, 0.82);
-  --bg-glass-strong: rgba(14, 18, 28, 0.92);
-  --bg-glass-light: rgba(25, 31, 46, 0.64);
-  --bg-overlay: rgba(5, 7, 11, 0.78);
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
 
-  /* Color Palette — Semantic Accents */
-  --accent-cyan: #22d3ee;
-  --accent-cyan-strong: #06b6d4;
-  --accent-cyan-dim: rgba(34, 211, 238, 0.14);
-  --accent-cyan-border: rgba(34, 211, 238, 0.42);
-  --accent-cyan-glow: 0 0 24px rgba(34, 211, 238, 0.24);
+  /* Surfaces — Authentic macOS Dark Palette */
+  --bg-canvas: #0b0b0d;
+  --bg-obsidian: #0b0b0d;
+  --bg-surface: #161618;
+  --bg-surface-elevated: #1f1f23;
+  --bg-surface-hover: #2a2a2f;
+  --bg-input: rgba(38, 38, 42, 0.9);
+  --bg-glass: rgba(24, 24, 27, 0.76);
+  --bg-glass-strong: rgba(20, 20, 23, 0.88);
+  --bg-glass-light: rgba(34, 34, 38, 0.68);
+  --bg-overlay: rgba(0, 0, 0, 0.64);
+  --ambient-bg: radial-gradient(ellipse 90% 45% at 50% -15%, rgba(255, 255, 255, 0.03), transparent 65%);
 
-  --accent-emerald: #10b981;
-  --accent-emerald-dim: rgba(16, 185, 129, 0.14);
-  --accent-emerald-border: rgba(16, 185, 129, 0.42);
-  --accent-emerald-glow: 0 0 20px rgba(16, 185, 129, 0.24);
+  /* Semantic System Colors — Apple HIG Dark (backwards-compatible names) */
+  --accent-cyan: #0a84ff;
+  --accent-cyan-strong: #0071e3;
+  --accent-cyan-dim: rgba(10, 132, 255, 0.14);
+  --accent-cyan-border: rgba(10, 132, 255, 0.36);
+  --accent-cyan-glow: 0 2px 14px rgba(10, 132, 255, 0.24);
 
-  --accent-amber: #f59e0b;
-  --accent-amber-dim: rgba(245, 158, 11, 0.15);
-  --accent-amber-border: rgba(245, 158, 11, 0.42);
+  --accent-emerald: #30d158;
+  --accent-emerald-dim: rgba(48, 209, 88, 0.14);
+  --accent-emerald-border: rgba(48, 209, 88, 0.36);
+  --accent-emerald-glow: 0 2px 14px rgba(48, 209, 88, 0.22);
 
-  --accent-crimson: #ef4444;
-  --accent-crimson-dim: rgba(239, 68, 68, 0.15);
-  --accent-crimson-border: rgba(239, 68, 68, 0.45);
-  --accent-crimson-glow: 0 0 22px rgba(239, 68, 68, 0.28);
+  --accent-amber: #ff9f0a;
+  --accent-amber-dim: rgba(255, 159, 10, 0.15);
+  --accent-amber-border: rgba(255, 159, 10, 0.36);
 
-  --accent-indigo: #818cf8;
-  --accent-indigo-dim: rgba(129, 140, 248, 0.14);
+  --accent-crimson: #ff453a;
+  --accent-crimson-dim: rgba(255, 69, 58, 0.15);
+  --accent-crimson-border: rgba(255, 69, 58, 0.38);
+  --accent-crimson-glow: 0 2px 14px rgba(255, 69, 58, 0.26);
+
+  --accent-indigo: #5e5ce6;
+  --accent-indigo-dim: rgba(94, 92, 230, 0.15);
+  --accent-indigo-border: rgba(94, 92, 230, 0.36);
 
   /* Text Hierarchy */
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
-  --text-inverse: #06090f;
+  --text-primary: #f5f5f7;
+  --text-secondary: #a1a1a6;
+  --text-muted: #6e6e73;
+  --text-inverse: #ffffff;
 
-  /* Borders & Hairlines */
-  --border-subtle: rgba(148, 163, 184, 0.12);
-  --border-default: rgba(148, 163, 184, 0.18);
-  --border-strong: rgba(148, 163, 184, 0.30);
-  --border-highlight: rgba(255, 255, 255, 0.06);
+  /* Hairline Borders */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --border-highlight: rgba(255, 255, 255, 0.08);
 
-  /* Typography */
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  /* Segmented Control & Video Stage / HUD Helpers */
+  --seg-track: rgba(255, 255, 255, 0.08);
+  --seg-thumb: #2c2c31;
+  --seg-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  --stage-bg: #000000;
+  --hud-bg: rgba(18, 18, 20, 0.72);
+  --hud-border: rgba(255, 255, 255, 0.14);
+  --hud-text: #f5f5f7;
 
-  --text-2xs: 0.6875rem; /* 11px */
-  --text-xs: 0.75rem;    /* 12px */
-  --text-sm: 0.8125rem;  /* 13px */
-  --text-base: 0.875rem; /* 14px */
-  --text-md: 0.9375rem;  /* 15px */
-  --text-lg: 1.0625rem;  /* 17px */
-  --text-xl: 1.25rem;    /* 20px */
+  /* Apple Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Spacing Scale */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-8: 32px;
+  /* Compact Type Scale */
+  --text-2xs: 0.65625rem; /* 10.5px */
+  --text-xs: 0.71875rem;  /* 11.5px */
+  --text-sm: 0.78125rem;  /* 12.5px */
+  --text-base: 0.8125rem; /* 13px */
+  --text-md: 0.875rem;    /* 14px */
+  --text-lg: 0.96875rem;  /* 15.5px */
+  --text-xl: 1.125rem;    /* 18px */
 
-  /* Radii */
+  /* Compact Spacing Scale */
+  --space-1: 3px;
+  --space-2: 6px;
+  --space-3: 10px;
+  --space-4: 12px;
+  --space-5: 14px;
+  --space-6: 18px;
+  --space-8: 24px;
+
+  /* Apple Radii */
   --radius-xs: 6px;
   --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
+  --radius-md: 11px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
   --radius-pill: 9999px;
 
-  /* Elevation & Glass Shadows */
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.32);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.44);
-  --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.62);
-  --shadow-glass: 0 12px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 var(--border-highlight);
-  --blur-glass: blur(16px);
+  /* Elevation & Vibrancy Shadows */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.36);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.44);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.62);
+  --shadow-glass: 0 8px 28px rgba(0, 0, 0, 0.40), inset 0 1px 0 var(--border-highlight);
+  --blur-glass: blur(20px) saturate(180%);
 
   /* Motion */
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --duration-fast: 140ms;
   --duration-base: 220ms;
-  --duration-slow: 360ms;
+  --duration-slow: 340ms;
 
-  /* Layout Dimensions & Breakpoints Reference:
+  /* Compact Layout Dimensions & Breakpoints Reference:
      --bp-desktop: 1200px
      --bp-tablet:  960px
      --bp-mobile:  640px
   */
-  --topbar-height: 60px;
-  --nav-height: 48px;
-  --studio-max-width: 1640px;
-  --sidebar-width: 390px;
+  --topbar-height: 46px;
+  --nav-height: 34px;
+  --studio-max-width: 1440px;
+  --sidebar-width: 312px;
 
   /* Z-Index Layers */
   --z-base: 1;
@@ -113,7 +128,83 @@
   --z-toast: 200;
 }
 
-/* Base Reset */
+/* ==========================================================================
+   Light ("White") Theme — Authentic macOS / iOS Light Palette
+   ========================================================================== */
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg-canvas: #f5f5f7;
+  --bg-obsidian: #f5f5f7;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #f6f6f9;
+  --bg-surface-hover: #ebebf0;
+  --bg-input: #f2f2f7;
+  --bg-glass: rgba(255, 255, 255, 0.82);
+  --bg-glass-strong: rgba(255, 255, 255, 0.92);
+  --bg-glass-light: rgba(242, 242, 247, 0.82);
+  --bg-overlay: rgba(15, 23, 42, 0.35);
+  --ambient-bg: radial-gradient(ellipse 90% 40% at 50% -15%, rgba(255, 255, 255, 0.75), transparent 65%);
+
+  /* Semantic System Colors — Apple HIG Light */
+  --accent-cyan: #007aff;
+  --accent-cyan-strong: #0062cc;
+  --accent-cyan-dim: rgba(0, 122, 255, 0.10);
+  --accent-cyan-border: rgba(0, 122, 255, 0.30);
+  --accent-cyan-glow: 0 2px 10px rgba(0, 122, 255, 0.16);
+
+  --accent-emerald: #28cd41;
+  --accent-emerald-dim: rgba(40, 205, 65, 0.12);
+  --accent-emerald-border: rgba(40, 205, 65, 0.32);
+  --accent-emerald-glow: 0 2px 10px rgba(40, 205, 65, 0.16);
+
+  --accent-amber: #ff9500;
+  --accent-amber-dim: rgba(255, 149, 0, 0.12);
+  --accent-amber-border: rgba(255, 149, 0, 0.32);
+
+  --accent-crimson: #ff3b30;
+  --accent-crimson-dim: rgba(255, 59, 48, 0.11);
+  --accent-crimson-border: rgba(255, 59, 48, 0.32);
+  --accent-crimson-glow: 0 2px 10px rgba(255, 59, 48, 0.18);
+
+  --accent-indigo: #5856d6;
+  --accent-indigo-dim: rgba(88, 86, 214, 0.11);
+  --accent-indigo-border: rgba(88, 86, 214, 0.30);
+
+  /* Text Hierarchy */
+  --text-primary: #1d1d1f;
+  --text-secondary: #515154;
+  --text-muted: #86868b;
+  --text-inverse: #ffffff;
+
+  /* Crisp Light Hairline Borders */
+  --border-subtle: rgba(0, 0, 0, 0.06);
+  --border-default: rgba(0, 0, 0, 0.10);
+  --border-strong: rgba(0, 0, 0, 0.18);
+  --border-highlight: rgba(255, 255, 255, 0.9);
+
+  /* Segmented Control & Video Stage / HUD Helpers */
+  --seg-track: rgba(118, 118, 128, 0.14);
+  --seg-thumb: #ffffff;
+  --seg-shadow: 0 1px 3px rgba(0, 0, 0, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+  --stage-bg: #000000;
+  --hud-bg: rgba(18, 18, 20, 0.74);
+  --hud-border: rgba(255, 255, 255, 0.16);
+  --hud-text: #f5f5f7;
+
+  /* Soft Apple Elevation Shadows */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 14px 40px rgba(0, 0, 0, 0.14);
+  --shadow-glass: 0 2px 12px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+/* ==========================================================================
+   Base Reset & Global Defaults
+   ========================================================================== */
+
 *,
 *::before,
 *::after {
@@ -121,10 +212,10 @@
 }
 
 html {
-  color-scheme: dark;
   background-color: var(--bg-canvas);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
   text-size-adjust: 100%;
 }
 
@@ -133,15 +224,14 @@ body {
   min-height: 100vh;
   font-family: var(--font-sans);
   font-size: var(--text-base);
-  line-height: 1.48;
+  line-height: 1.44;
   color: var(--text-primary);
   background-color: var(--bg-canvas);
-  background-image:
-    radial-gradient(ellipse 80% 50% at 15% -10%, rgba(34, 211, 238, 0.11), transparent 58%),
-    radial-gradient(ellipse 70% 45% at 88% -5%, rgba(16, 185, 129, 0.08), transparent 55%),
-    radial-gradient(ellipse 60% 40% at 50% 108%, rgba(99, 102, 241, 0.07), transparent 60%);
+  background-image: var(--ambient-bg);
   background-attachment: fixed;
   overflow-x: hidden;
+  transition: background-color var(--duration-base) var(--ease-out),
+              color var(--duration-base) var(--ease-out);
 }
 
 h1, h2, h3, h4, p {
@@ -161,30 +251,56 @@ a {
   text-decoration: none;
 }
 
-/* Custom Dark Scrollbars */
+/* ==========================================================================
+   Scrollbars — Dark Default & Light Override
+   ========================================================================== */
+
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(9, 11, 16, 0.6);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: rgba(255, 255, 255, 0.18);
   border-radius: var(--radius-pill);
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(34, 211, 238, 0.42);
+  background: rgba(255, 255, 255, 0.34);
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
-/* Accessibility & Reduced Motion */
+[data-theme="light"]::-webkit-scrollbar-track,
+[data-theme="light"] ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+[data-theme="light"]::-webkit-scrollbar-thumb,
+[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.18);
+  border-radius: var(--radius-pill);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+[data-theme="light"]::-webkit-scrollbar-thumb:hover,
+[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.32);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* ==========================================================================
+   Accessibility & Reduced Motion
+   ========================================================================== */
+
 :focus-visible {
   outline: 2px solid var(--accent-cyan);
   outline-offset: 2px;
@@ -200,24 +316,28 @@ a {
   }
 }
 
-/* Responsive Token Adjustments */
+/* ==========================================================================
+   Responsive Compact Token Adjustments
+   ========================================================================== */
+
 @media (max-width: 1200px) {
   :root {
-    --sidebar-width: 340px;
+    --sidebar-width: 288px;
   }
 }
 
 @media (max-width: 960px) {
   :root {
     --topbar-height: auto;
-    --space-5: 16px;
-    --space-6: 18px;
+    --space-5: 12px;
+    --space-6: 14px;
   }
 }
 
 @media (max-width: 640px) {
   :root {
-    --text-base: 0.84375rem;
-    --space-4: 12px;
+    --text-base: 0.8125rem;
+    --space-4: 10px;
+    --space-5: 10px;
   }
 }

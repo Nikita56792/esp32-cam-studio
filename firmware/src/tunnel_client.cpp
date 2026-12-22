@@ -220,6 +220,14 @@ bool connectWssUplink(WiFiClient& cli, const char* host) {
   if (fd >= 0) {
     int sndBuf = 65536;
     setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndBuf, sizeof(sndBuf));
+    int ka = 1;
+    int idle = 10;
+    int intvl = 5;
+    int cnt = 2;
+    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &ka, sizeof(ka));
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
   }
 
   uint8_t keyRaw[16];
@@ -519,11 +527,13 @@ bool executeLocalRpcAndReply(WiFiClient& wsCli, uint32_t reqId, const String& me
 }
 
 // Read & dispatch ONE incoming WebSocket frame from Bridge (non-blocking check)
-bool pollIncomingWsFrame(WiFiClient& cli) {
+bool pollIncomingWsFrame(WiFiClient& cli, bool& gotFrame) {
+  gotFrame = false;
   if (cli.available() < 2) return true;
 
   uint8_t h2[2];
   if (!readExact(cli, h2, 2, 2000)) return false;
+  gotFrame = true;
 
   const uint8_t opcode = h2[0] & 0x0F;
   const bool masked = (h2[1] & 0x80) != 0;
@@ -604,7 +614,7 @@ bool pollIncomingWsFrame(WiFiClient& cli) {
   return keepAlive;
 }
 
-void sendHello(WiFiClient& cli) {
+bool sendHello(WiFiClient& cli) {
   AppState snap;
   WITH_STATE_LOCK({ snap = g_state; });
 
@@ -623,7 +633,7 @@ void sendHello(WiFiClient& cli) {
   hello += "\",\"rssi\":";
   hello += String(static_cast<int>(snap.wifi.rssi));
   hello += ",\"firmware\":\"" FW_VERSION "\"}";
-  wsSendText(cli, hello);
+  return wsSendText(cli, hello);
 }
 
 void pollUdpTurbo() {
@@ -701,6 +711,7 @@ void tunnelTaskFn(void* /*arg*/) {
   size_t frameLen = 0;
 
   snprintf(s_tunnelHost, sizeof(s_tunnelHost), "%s", RELAY_HOST);
+  uint8_t consecutiveConnectFails = 0;
 
   while (true) {
     if (!wifiIsConnected()) {
@@ -709,31 +720,47 @@ void tunnelTaskFn(void* /*arg*/) {
         s_streamWanted.store(false);
         s_cli->stop();
       }
+      consecutiveConnectFails = 0;
       vTaskDelay(pdMS_TO_TICKS(500));
       continue;
     }
 
     // 1. Connect outbound WS uplink directly to permanent Yandex Cloud Relay (2KB RAM, <30ms!)
     if (!connectWssUplink(*s_cli, s_tunnelHost)) {
+      if (++consecutiveConnectFails >= 8) {
+        consecutiveConnectFails = 0;
+        wifiForceReconnect();
+      }
       vTaskDelay(pdMS_TO_TICKS(2500));
       continue;
     }
+    consecutiveConnectFails = 0;
 
     s_connected.store(true);
     s_streamWanted.store(false);
-    sendHello(*s_cli);
     uint32_t lastHbMs = millis();
+    uint32_t lastServerRxMs = millis();
+    if (!sendHello(*s_cli)) {
+      s_connected.store(false);
+      s_cli->stop();
+      vTaskDelay(pdMS_TO_TICKS(1500));
+      continue;
+    }
 
-    // 2. Active bidirectional tunnel loop
+    // 2. Active bidirectional tunnel loop with 16s RX liveness watchdog (defeats school NAT 30m silent drops!)
     while (wifiIsConnected() && s_cli->connected()) {
       pollUdpTurbo();
 
       bool ok = true;
       int burst = 0;
       while (s_cli->available() >= 2 && burst++ < 8) {
-        if (!pollIncomingWsFrame(*s_cli)) {
+        bool gotFrame = false;
+        if (!pollIncomingWsFrame(*s_cli, gotFrame)) {
           ok = false;
           break;
+        }
+        if (gotFrame) {
+          lastServerRxMs = millis();
         }
       }
       if (!ok) break;
@@ -760,9 +787,18 @@ void tunnelTaskFn(void* /*arg*/) {
         vTaskDelay(pdMS_TO_TICKS(8));
       }
 
-      if (millis() - lastHbMs >= kHeartbeatIntervalMs) {
-        lastHbMs = millis();
-        sendHello(*s_cli);
+      const uint32_t nowMs = millis();
+      if (nowMs - lastHbMs >= kHeartbeatIntervalMs) {
+        lastHbMs = nowMs;
+        if (!sendHello(*s_cli)) {
+          break;
+        }
+      }
+
+      // If school NAT router silently expired our TCP session, force clean reconnect after 16s silence
+      if (nowMs - lastServerRxMs >= 16000UL) {
+        Serial.println("[Tunnel] Server ACK timeout (16s) — resetting half-open NAT socket");
+        break;
       }
     }
 

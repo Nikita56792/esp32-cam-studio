@@ -19,10 +19,15 @@ import { CameraControls } from './camera_controls.js';
 import { FinderController } from './finder_ui.js';
 import { RecorderController } from './recorder_ui.js';
 import { AudioStudio } from './audio_studio.js';
+import { ThemeManager, MultiTabHub } from './multitab.js';
 
 const STATUS_POLL_MS = 2000;
+const TELEMETRY_STALE_MS = 5000;
+const PIP_FRAME_INTERVAL_MS = 1000 / 15;
 const MAX_DIAG_LOGS = 200;
 const TAB_STORAGE_KEY = 'esp32cam_studio_active_tab';
+const PIP_STORAGE_KEY = 'esp32cam_studio_pip_enabled';
+const VALID_TABS = ['live', 'record', 'finder', 'audio'];
 const BRIDGE_START_CMD = 'cd /Users/nikitasyzdykov/Desktop/esp && ./bridge/start-bridge.sh';
 
 // =============================================================================
@@ -125,11 +130,19 @@ class StudioApp {
 
     this._pollTimer = null;
     this._pollInFlight = false;
+    this._lastSyncedTelemetryAt = 0;
     this._wasEspConnected = false;
     this._wasBridgeConnected = false;
     this._resolutionsLoaded = false;
     this._spacePttActive = false;
 
+    this._pipEnabled = true;
+    this._pipRafId = null;
+    this._pipLastDrawAt = 0;
+    this._pipCtx = null;
+
+    this.theme = null;
+    this.hub = null;
     this.transport = null;
     this.stream = null;
     this.camera = null;
@@ -142,13 +155,16 @@ class StudioApp {
 
   init() {
     this._cacheElements();
+    this._initThemeAndMultiTab();
     this._initTabs();
     this._initFullscreen();
+    this._initPiP();
     this._initModules();
     this._initTopbarActions();
     this._initStatusLedControls();
     this._initDiagnosticsPanel();
     this._initKeyboardShortcuts();
+    this._updatePipVisibility();
 
     this.appendLog(
       `Инициализация студии (${DEVICE_CONFIG?.DEVICE_ID || 'ESP32CAM-7F9D5C'} / ${DEVICE_CONFIG?.TARGET_MAC || '38:18:2B:7F:9D:5C'})`,
@@ -160,7 +176,7 @@ class StudioApp {
     this._syncTransportInputs();
     this._renderDiagnostics();
 
-    // Start 2s status polling loop (fetches only when connected)
+    // Start 2s status polling loop (leader-elected across tabs)
     this._startStatusPolling();
 
     // Expose globally for debugging
@@ -179,14 +195,29 @@ class StudioApp {
       wifiIpPill: $('wifiIpPill'),
       btnReconnect: $('btnReconnect'),
       btnOpenDiag: $('btnOpenDiag'),
+      btnThemeToggle: $('btnThemeToggle'),
+      multiTabBadge: $('multiTabBadge'),
+      btnNewTab: $('btnNewTab'),
       statusLedModes: $('statusLedModes'),
       statusLedStateText: $('statusLedStateText'),
 
       // Stage & Stream
       videoStage: $('videoStage'),
+      streamImg: $('streamImg'),
+      streamCanvas: $('streamCanvas'),
+      hudActualFps: $('hudActualFps'),
       btnStreamReload: $('btnStreamReload'),
       btnFullscreen: $('btnFullscreen'),
       hudRecBadge: $('hudRecBadge'),
+
+      // Picture-in-Picture (PiP) Mini-Stream
+      pipDock: $('pipDock'),
+      pipCanvas: $('pipCanvas'),
+      pipFps: $('pipFps'),
+      btnPipToggle: $('btnPipToggle'),
+      btnPipPhoto: $('btnPipPhoto'),
+      btnPipExpand: $('btnPipExpand'),
+      btnPipClose: $('btnPipClose'),
 
       // Network & Diagnostics
       diagGrid: $('diagGrid'),
@@ -198,6 +229,159 @@ class StudioApp {
       bridgeInstallCmd: $('bridgeInstallCmd'),
       diagLog: $('diagLog'),
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Theme Manager & Multi-Tab Synchronization
+  // ---------------------------------------------------------------------------
+
+  _onHub(eventName, handler) {
+    if (!this.hub) return;
+    const invoke = (arg1, arg2) => {
+      if (typeof Event !== 'undefined' && arg1 instanceof Event) {
+        const detail = arg1.detail;
+        const payload =
+          detail && typeof detail === 'object' && 'payload' in detail ? detail.payload : detail;
+        handler(payload, detail);
+        return;
+      }
+      const isEnvelope =
+        arg1 &&
+        typeof arg1 === 'object' &&
+        'payload' in arg1 &&
+        ('type' in arg1 || 'from' in arg1 || 'senderId' in arg1 || 'tabId' in arg1);
+      handler(isEnvelope ? arg1.payload : arg1, arg2 ?? arg1);
+    };
+
+    if (typeof this.hub.on === 'function') {
+      this.hub.on(eventName, invoke);
+    } else if (typeof this.hub.addEventListener === 'function') {
+      this.hub.addEventListener(eventName, invoke);
+    }
+  }
+
+  _initThemeAndMultiTab() {
+    this.theme = new ThemeManager({
+      onChange: (t, { broadcast } = {}) => {
+        if (broadcast) {
+          this.hub?.broadcast('theme', { theme: t });
+        }
+      },
+    });
+
+    if (this.el.btnThemeToggle) {
+      if (typeof this.theme.bindButton === 'function') {
+        this.theme.bindButton(this.el.btnThemeToggle);
+      } else {
+        this.el.btnThemeToggle.addEventListener('click', () => {
+          this.theme.toggle();
+        });
+      }
+    }
+
+    this.hub = new MultiTabHub();
+
+    this._onHub('peers', (payload) => {
+      this._updateMultiTabBadge(payload);
+    });
+    this._onHub('leader', (payload) => {
+      this._updateMultiTabBadge(payload);
+    });
+
+    this._onHub('telemetry', (payload) => {
+      if (!payload || typeof payload !== 'object') return;
+      this._lastSyncedTelemetryAt = Date.now();
+      if (payload.status && typeof payload.status === 'object') {
+        this._applyTelemetry(payload.status, payload.localRec ?? null);
+      }
+    });
+
+    this._onHub('theme', (payload) => {
+      if (payload?.theme) {
+        this.theme.setTheme(payload.theme, { broadcast: false });
+      }
+    });
+
+    this._onHub('master-volume', (payload) => {
+      if (payload) {
+        this.audio?.applyRemoteVolume?.(payload);
+      }
+    });
+
+    this._onHub('audio-lock', (payload) => {
+      if (payload) {
+        this.audio?.yieldAudioLock?.(payload.ownerTabId ?? payload.tabId ?? payload);
+      }
+    });
+
+    this._onHub('recording-changed', () => {
+      this._pollStatusOnce();
+      this.finder?.refreshAll?.().catch(() => {});
+    });
+
+    if (this.el.btnNewTab) {
+      this.el.btnNewTab.addEventListener('click', () => {
+        this.hub?.openNewTab?.(this.activeTab);
+      });
+    }
+
+    this._updateMultiTabBadge();
+  }
+
+  _updateMultiTabBadge(peersInfo = null) {
+    const badge = this.el.multiTabBadge;
+    if (!badge) return;
+
+    let count = 1;
+    if (typeof peersInfo === 'number' && Number.isFinite(peersInfo)) {
+      count = Math.max(1, peersInfo);
+    } else if (Array.isArray(peersInfo)) {
+      const selfId = this.hub?.tabId || this.hub?.id;
+      const includesSelf = selfId && peersInfo.some((p) => (p?.id || p?.tabId || p) === selfId);
+      count = Math.max(1, includesSelf ? peersInfo.length : peersInfo.length + 1);
+    } else if (peersInfo && typeof peersInfo === 'object') {
+      if (Number.isFinite(peersInfo.count)) {
+        count = Math.max(1, peersInfo.count);
+      } else if (Number.isFinite(peersInfo.total)) {
+        count = Math.max(1, peersInfo.total);
+      } else if (Array.isArray(peersInfo.peers)) {
+        const selfId = this.hub?.tabId || this.hub?.id;
+        const includesSelf =
+          selfId && peersInfo.peers.some((p) => (p?.id || p?.tabId || p) === selfId);
+        count = Math.max(1, includesSelf ? peersInfo.peers.length : peersInfo.peers.length + 1);
+      } else if (typeof this.hub?.getTabCount === 'function') {
+        count = Math.max(1, this.hub.getTabCount());
+      } else if (typeof this.hub?.getPeers === 'function') {
+        const list = this.hub.getPeers();
+        count = Math.max(1, Array.isArray(list) ? list.length : (list?.size || 1));
+      }
+    } else if (typeof this.hub?.getTabCount === 'function') {
+      count = Math.max(1, this.hub.getTabCount());
+    } else if (typeof this.hub?.getPeers === 'function') {
+      const list = this.hub.getPeers();
+      count = Math.max(1, Array.isArray(list) ? list.length : (list?.size || 1));
+    }
+
+    const isLeader =
+      typeof peersInfo?.isLeader === 'boolean'
+        ? peersInfo.isLeader
+        : Boolean(this.hub?.isLeader?.() ?? true);
+
+    const label = `${count} вкл.`;
+    const textSpan = badge.querySelector?.('.tab-count, .badge-text, [data-tab-count]');
+    if (textSpan) {
+      textSpan.textContent = label;
+    } else {
+      badge.textContent = label;
+    }
+
+    badge.title = isLeader
+      ? 'Синхронизация вкладок (ведущая)'
+      : 'Синхронизация вкладок (ведомая)';
+    badge.dataset.leader = String(isLeader);
+    badge.dataset.tabs = String(count);
+    badge.classList.toggle('is-multi', count > 1);
+    badge.classList.toggle('is-leader', isLeader);
   }
 
   // ---------------------------------------------------------------------------
@@ -234,12 +418,26 @@ class StudioApp {
     this.recorder = new RecorderController(this.transport, this.finder, {
       onToast: showToast,
       streamEngine: this.stream,
+      onRecordingChange: (info) => {
+        this.hub?.broadcast('recording-changed', info || {});
+      },
     });
     this.recorder.init();
 
     this.audio = new AudioStudio(this.transport, {
       toast: showToast,
       log: (msg) => this.appendLog(msg, 'info'),
+      onVolumeChange: (volState) => {
+        this.hub?.broadcast('master-volume', volState);
+      },
+      onAudioClaim: (claimInfo) => {
+        const ownerTabId = this.hub?.tabId || this.hub?.id || null;
+        const payload =
+          claimInfo && typeof claimInfo === 'object'
+            ? { ...claimInfo, ownerTabId: claimInfo.ownerTabId || ownerTabId }
+            : { source: claimInfo || 'audio', ownerTabId };
+        this.hub?.broadcast('audio-lock', payload);
+      },
     });
     this.audio.init();
 
@@ -305,6 +503,7 @@ class StudioApp {
 
     this._wasEspConnected = espNow;
     this._wasBridgeConnected = bridgeNow;
+    this._updatePipVisibility();
   }
 
   _handleTransportEvent(detail) {
@@ -345,13 +544,17 @@ class StudioApp {
   }
 
   // ---------------------------------------------------------------------------
-  // 2s Telemetry Polling
+  // 2s Telemetry Polling (Leader-Elected Across Browser Tabs)
   // ---------------------------------------------------------------------------
 
   _startStatusPolling() {
     if (this._pollTimer) clearInterval(this._pollTimer);
     this._pollTimer = setInterval(() => {
-      if (this.transport?.isEspConnected()) {
+      if (!this.transport?.isEspConnected()) return;
+      const isLeader = !this.hub || this.hub.isLeader();
+      const telemetryStale =
+        !this._lastSyncedTelemetryAt || Date.now() - this._lastSyncedTelemetryAt > TELEMETRY_STALE_MS;
+      if (isLeader || telemetryStale) {
         this._pollStatusOnce();
       }
     }, STATUS_POLL_MS);
@@ -370,6 +573,7 @@ class StudioApp {
       const [espStatus, localRec] = await Promise.all([statusPromise, localRecPromise]);
       if (espStatus && typeof espStatus === 'object') {
         this._applyTelemetry(espStatus, localRec);
+        this.hub?.broadcast('telemetry', { status: espStatus, localRec });
       }
     } catch {
       // Transport watchdog & reconnect logic handles dropped connections
@@ -578,7 +782,7 @@ class StudioApp {
   }
 
   // ---------------------------------------------------------------------------
-  // Tabs Navigation
+  // Tabs Navigation (Per-Tab Session + URL Deep-Linking)
   // ---------------------------------------------------------------------------
 
   _initTabs() {
@@ -590,13 +794,34 @@ class StudioApp {
       });
     });
 
-    // Restore last active tab if valid
+    // Prioritize URL deep-link, then per-tab sessionStorage, defaulting to 'live'
+    let initialTab = null;
     try {
-      const saved = localStorage.getItem(TAB_STORAGE_KEY);
-      if (saved && document.getElementById(`tab-${saved}`)) {
-        this.switchTab(saved, false);
+      const fromUrl = this.hub?.getInitialTabFromUrl?.(VALID_TABS);
+      if (fromUrl && document.getElementById(`tab-${fromUrl}`)) {
+        initialTab = fromUrl;
       }
     } catch {}
+
+    if (!initialTab) {
+      try {
+        const saved = sessionStorage.getItem(TAB_STORAGE_KEY);
+        if (saved && document.getElementById(`tab-${saved}`)) {
+          initialTab = saved;
+        }
+      } catch {}
+    }
+
+    this.switchTab(initialTab || 'live', true);
+
+    window.addEventListener('popstate', () => {
+      try {
+        const fromUrl = this.hub?.getInitialTabFromUrl?.(VALID_TABS);
+        if (fromUrl && fromUrl !== this.activeTab && document.getElementById(`tab-${fromUrl}`)) {
+          this.switchTab(fromUrl, false);
+        }
+      } catch {}
+    });
   }
 
   switchTab(tabName, save = true) {
@@ -615,16 +840,183 @@ class StudioApp {
       p.classList.toggle('active', p.id === `tab-${tabName}`);
     });
 
+    try {
+      sessionStorage.setItem(TAB_STORAGE_KEY, tabName);
+    } catch {}
+
+    this.hub?.setActiveTab?.(tabName);
     if (save) {
-      try {
-        localStorage.setItem(TAB_STORAGE_KEY, tabName);
-      } catch {}
+      this.hub?.syncUrlTab?.(tabName);
     }
 
     if (tabName === 'finder') {
       this.finder?.refreshAll?.().catch(() => {});
     } else if (tabName === 'network') {
       this._renderDiagnostics();
+    }
+
+    this._updatePipVisibility();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Floating Picture-in-Picture (PiP) Mini-Stream (#pipDock)
+  // ---------------------------------------------------------------------------
+
+  _initPiP() {
+    try {
+      const saved = sessionStorage.getItem(PIP_STORAGE_KEY);
+      if (saved === 'false' || saved === '0') {
+        this._pipEnabled = false;
+      } else if (saved === 'true' || saved === '1') {
+        this._pipEnabled = true;
+      }
+    } catch {}
+
+    if (this.el.btnPipToggle) {
+      this.el.btnPipToggle.addEventListener('click', () => {
+        this._setPipEnabled(!this._pipEnabled);
+      });
+    }
+
+    if (this.el.btnPipExpand) {
+      this.el.btnPipExpand.addEventListener('click', () => {
+        this.switchTab('live');
+      });
+    }
+
+    if (this.el.btnPipPhoto) {
+      this.el.btnPipPhoto.addEventListener('click', () => {
+        this.recorder?.takePhoto?.();
+      });
+    }
+
+    if (this.el.btnPipClose) {
+      this.el.btnPipClose.addEventListener('click', () => {
+        this._setPipEnabled(false);
+      });
+    }
+  }
+
+  _setPipEnabled(enabled) {
+    this._pipEnabled = Boolean(enabled);
+    try {
+      sessionStorage.setItem(PIP_STORAGE_KEY, this._pipEnabled ? 'true' : 'false');
+    } catch {}
+    this._updatePipVisibility();
+  }
+
+  _updatePipVisibility() {
+    const dock = this.el.pipDock;
+    const toggleBtn = this.el.btnPipToggle;
+    const shouldShow =
+      this.activeTab !== 'live' &&
+      this._pipEnabled &&
+      Boolean(this.transport?.isEspConnected?.());
+
+    if (dock) {
+      dock.classList.toggle('hidden', !shouldShow);
+    }
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('active', shouldShow);
+      toggleBtn.setAttribute('aria-pressed', String(shouldShow));
+      toggleBtn.title = this._pipEnabled
+        ? 'Скрыть мини-окно трансляции (PiP)'
+        : 'Показать мини-окно трансляции (PiP)';
+    }
+
+    if (shouldShow) {
+      this._startPipLoop();
+    } else {
+      this._stopPipLoop();
+    }
+  }
+
+  _startPipLoop() {
+    if (this._pipRafId !== null) return;
+    this._pipLastDrawAt = 0;
+
+    const tick = (now) => {
+      if (this._pipRafId === null) return;
+      this._pipRafId = requestAnimationFrame(tick);
+
+      if (document.hidden) return;
+      if (now - this._pipLastDrawAt < PIP_FRAME_INTERVAL_MS) return;
+      this._pipLastDrawAt = now;
+
+      this._drawPipFrame();
+    };
+
+    this._pipRafId = requestAnimationFrame(tick);
+  }
+
+  _stopPipLoop() {
+    if (this._pipRafId !== null) {
+      cancelAnimationFrame(this._pipRafId);
+      this._pipRafId = null;
+    }
+  }
+
+  _drawPipFrame() {
+    const pipCanvas = this.el.pipCanvas;
+    if (!pipCanvas) return;
+
+    const srcCanvas = this.el.streamCanvas || document.getElementById('streamCanvas');
+    const srcImg = this.el.streamImg || document.getElementById('streamImg');
+
+    let source = null;
+    let srcW = 0;
+    let srcH = 0;
+
+    if (
+      srcCanvas &&
+      !srcCanvas.classList.contains('hidden') &&
+      srcCanvas.width > 0 &&
+      srcCanvas.height > 0
+    ) {
+      source = srcCanvas;
+      srcW = srcCanvas.width;
+      srcH = srcCanvas.height;
+    } else if (
+      srcImg &&
+      !srcImg.classList.contains('hidden') &&
+      srcImg.complete &&
+      srcImg.naturalWidth > 0 &&
+      srcImg.naturalHeight > 0
+    ) {
+      source = srcImg;
+      srcW = srcImg.naturalWidth;
+      srcH = srcImg.naturalHeight;
+    } else if (srcCanvas && srcCanvas.width > 0 && srcCanvas.height > 0) {
+      source = srcCanvas;
+      srcW = srcCanvas.width;
+      srcH = srcCanvas.height;
+    }
+
+    if (source && srcW > 0 && srcH > 0) {
+      const targetW = 320;
+      const targetH = Math.max(120, Math.round((srcH / srcW) * targetW));
+      if (pipCanvas.width !== targetW || pipCanvas.height !== targetH) {
+        pipCanvas.width = targetW;
+        pipCanvas.height = targetH;
+      }
+      if (!this._pipCtx || this._pipCtx.canvas !== pipCanvas) {
+        this._pipCtx = pipCanvas.getContext('2d', { alpha: false });
+      }
+      if (this._pipCtx) {
+        try {
+          this._pipCtx.drawImage(source, 0, 0, targetW, targetH);
+        } catch {
+          // Ignore transient drawImage errors while stream source switches
+        }
+      }
+    }
+
+    if (this.el.pipFps) {
+      const hudFps = this.el.hudActualFps || document.getElementById('hudActualFps');
+      const fpsText = hudFps?.textContent?.trim();
+      if (fpsText) {
+        this.el.pipFps.textContent = fpsText;
+      }
     }
   }
 
@@ -672,7 +1064,7 @@ class StudioApp {
   // ---------------------------------------------------------------------------
 
   _initKeyboardShortcuts() {
-    const tabOrder = ['live', 'record', 'finder', 'audio', 'network'];
+    const tabOrder = ['live', 'record', 'finder', 'audio'];
 
     document.addEventListener('keydown', (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -686,19 +1078,36 @@ class StudioApp {
           formatModal.classList.add('hidden');
           return;
         }
-        if (this.activeTab === 'audio' || this.audio?._micActive || this.audio?._musicPlaying) {
+        if (
+          this.activeTab === 'audio' ||
+          this.audio?._isAnyAudioPlaying?.() ||
+          this.audio?._micActive ||
+          this.audio?._musicPlaying
+        ) {
           this.audio.stopAll();
         }
         return;
       }
 
-      // Tabs 1-5
-      if (e.key >= '1' && e.key <= '5') {
+      // Tabs 1-4
+      if (e.key >= '1' && e.key <= '4') {
         const idx = Number(e.key) - 1;
         if (tabOrder[idx]) {
           e.preventDefault();
           this.switchTab(tabOrder[idx]);
         }
+        return;
+      }
+
+      // Volume step down / up ([ / ])
+      if (e.key === '[') {
+        e.preventDefault();
+        this.audio?.adjustVolume?.(-10);
+        return;
+      }
+      if (e.key === ']') {
+        e.preventDefault();
+        this.audio?.adjustVolume?.(10);
         return;
       }
 
@@ -715,7 +1124,17 @@ class StudioApp {
       }
 
       const key = e.key.toLowerCase();
-      if (key === 'f') {
+      if (key === 't') {
+        e.preventDefault();
+        const nextTheme =
+          this.theme?.toggle?.() ||
+          this.theme?.getTheme?.() ||
+          document.documentElement.dataset.theme;
+        showToast(nextTheme === 'light' ? 'Светлая тема' : 'Тёмная тема', 'info', 1800);
+      } else if (key === 'v') {
+        e.preventDefault();
+        this.audio?.toggleMute?.();
+      } else if (key === 'f') {
         e.preventDefault();
         this.toggleFullscreen();
       } else if (key === 'p') {

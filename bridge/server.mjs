@@ -37,6 +37,8 @@ const CRLF = Buffer.from('\r\n');
 
 const STREAM_STALL_TIMEOUT_MS = 3000;
 const SNAPSHOT_CACHE_MAX_AGE_MS = 350;
+const STATUS_CACHE_TTL_MS = 350;
+const RESOLUTIONS_CACHE_TTL_MS = 30_000;
 const EVENTS_INTERVAL_MS = 1500;
 const MAX_WS_PAYLOAD_BYTES = 4 * 1024 * 1024;
 const MAX_STREAM_BUFFER_BYTES = 2 * 1024 * 1024;
@@ -53,9 +55,10 @@ for (const sub of ['', 'photos', 'videos', 'timelapses']) {
 const CORS_HEADERS = Object.freeze({
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Pair-Token, Range, Authorization, X-Requested-With',
+  'Access-Control-Allow-Headers':
+    'Content-Type, X-Pair-Token, Range, Authorization, X-Requested-With, Cache-Control, Pragma',
   'Access-Control-Expose-Headers':
-    'Content-Length, Content-Range, Content-Disposition, Accept-Ranges, ETag, Last-Modified, X-ESP-IP, X-Frame-Cache, X-Frame-Age-Ms',
+    'Content-Length, Content-Range, Content-Disposition, Accept-Ranges, ETag, Last-Modified, X-ESP-IP, X-ESP-Transport, X-Frame-Cache, X-Frame-Age-Ms, X-Bridge-Cache, X-Bridge-Cache-Age-Ms',
   'Access-Control-Allow-Private-Network': 'true',
   'Access-Control-Max-Age': '86400',
 });
@@ -432,6 +435,7 @@ class MjpegStreamHub {
     this.reconnectAttempt = 0;
     this.frameTimestamps = [];
     this.totalFrames = 0;
+    this.droppedFrames = 0;
 
     this.watchdog = setInterval(() => this._watchdogTick(), 500);
     this.watchdog.unref?.();
@@ -458,6 +462,8 @@ class MjpegStreamHub {
   }
 
   addHttpClient(req, res) {
+    req.setTimeout?.(0);
+    res.setTimeout?.(0);
     res.writeHead(200, {
       ...CORS_HEADERS,
       'Content-Type': 'multipart/x-mixed-replace; boundary=frame',
@@ -470,20 +476,22 @@ class MjpegStreamHub {
 
     this.httpClients.add(res);
 
-    // Immediately deliver cached recent frame for instant first paint
-    const cached = this.getLatestFrame(2000);
-    if (cached) {
-      this._writeFrameToClient(res, cached.frame);
-    }
-
     const cleanup = () => {
       if (this.httpClients.delete(res)) {
         this._checkIdle();
       }
     };
     req.on('close', cleanup);
+    req.on('aborted', cleanup);
     res.on('close', cleanup);
+    res.on('finish', cleanup);
     res.on('error', cleanup);
+
+    // Immediately deliver cached recent frame for instant first paint
+    const cached = this.getLatestFrame(2000);
+    if (cached) {
+      this._writePacketToClient(res, this._buildMjpegPacket(cached.frame));
+    }
 
     this._cancelIdleClose();
     this.ensureUpstream();
@@ -520,10 +528,21 @@ class MjpegStreamHub {
     // request live JPEG frames directly over the tunnel instead of direct LAN port 81.
     if (this.isTunnelActive && this.isTunnelActive()) {
       this._clearReconnectTimer();
-      this._destroyUpstream();
+      const refTime = Math.max(this.lastFrameAt, this.upstreamStartedAt);
+      const alreadyTunnelStreaming =
+        this.upstreamConnected &&
+        this.upstreamIp === 'wss-tunnel' &&
+        refTime > 0 &&
+        Date.now() - refTime < 2000;
+      if (this.upstreamReq) {
+        this._destroyUpstream();
+      }
       this.upstreamConnected = true;
       this.upstreamIp = 'wss-tunnel';
-      this.setTunnelStreamWanted?.(true);
+      if (!alreadyTunnelStreaming) {
+        this.upstreamStartedAt = Date.now();
+        this.setTunnelStreamWanted?.(true);
+      }
       return;
     }
 
@@ -621,6 +640,13 @@ class MjpegStreamHub {
     req.end();
   }
 
+  _buildMjpegPacket(jpeg) {
+    const partHeader = Buffer.from(
+      `--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\n\r\n`
+    );
+    return Buffer.concat([partHeader, jpeg, CRLF]);
+  }
+
   _dispatchFrame(jpeg) {
     const now = Date.now();
     this.latestJpegFrame = jpeg;
@@ -636,11 +662,9 @@ class MjpegStreamHub {
     }
 
     if (this.httpClients.size > 0) {
-      const partHeader = Buffer.from(
-        `--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\n\r\n`
-      );
+      const packet = this._buildMjpegPacket(jpeg);
       for (const res of this.httpClients) {
-        this._writeFrameToClient(res, jpeg, partHeader);
+        this._writePacketToClient(res, packet);
       }
     }
 
@@ -653,24 +677,26 @@ class MjpegStreamHub {
     }
   }
 
-  _writeFrameToClient(res, jpeg, prebuiltHeader = null) {
-    if (res.destroyed || res.writableEnded) {
-      this.httpClients.delete(res);
+  _writePacketToClient(res, packet) {
+    if (res.destroyed || res.writableEnded || !res.writable || res.socket?.destroyed) {
+      if (this.httpClients.delete(res)) {
+        this._checkIdle();
+      }
       return;
     }
-    // Drop frame for slow browser tab instead of letting memory grow unbounded
-    if (res.writableLength > MAX_CLIENT_BACKPRESSURE_BYTES) {
+    // Check both OutgoingMessage and underlying TCP socket queue so a slow/backgrounded
+    // browser tab drops old frames instead of accumulating heap memory or blocking fast tabs.
+    const bufferedBytes = (res.writableLength || 0) + (res.socket?.writableLength || 0);
+    if (bufferedBytes > MAX_CLIENT_BACKPRESSURE_BYTES) {
+      this.droppedFrames++;
       return;
     }
-    const header =
-      prebuiltHeader ||
-      Buffer.from(`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\n\r\n`);
     try {
-      res.write(header);
-      res.write(jpeg);
-      res.write(CRLF);
+      res.write(packet);
     } catch {
-      this.httpClients.delete(res);
+      if (this.httpClients.delete(res)) {
+        this._checkIdle();
+      }
       try {
         res.destroy();
       } catch {
@@ -792,6 +818,7 @@ class MjpegStreamHub {
       subscribers: this.subscriberCount,
       fps,
       total_frames: this.totalFrames,
+      dropped_frames: this.droppedFrames,
       last_frame_age_ms: this.latestJpegAt ? now - this.latestJpegAt : null,
       last_frame_bytes: this.latestJpegFrame ? this.latestJpegFrame.length : 0,
     };
@@ -985,6 +1012,121 @@ streamHub.isTunnelActive = () => !isDirectLanConnected() && tunnel.isEspConnecte
 streamHub.setTunnelStreamWanted = (wanted, forceSend = false) =>
   tunnel.setStreamWanted(wanted, forceSend);
 
+// ============================================================================
+// Short-TTL Coalescing Cache for High-Frequency ESP32 GET Endpoints
+//   - GET /esp/api/status             (350ms TTL + in-flight coalescing)
+//   - GET /esp/api/camera/resolutions (30s TTL   + in-flight coalescing)
+//   - Immediately invalidated on any mutating /esp/api/* request (POST/PUT/PATCH/DELETE)
+// ============================================================================
+class EspReadCache {
+  constructor() {
+    this.entries = new Map();
+  }
+
+  _getEntry(key, ttlMs) {
+    let entry = this.entries.get(key);
+    if (!entry) {
+      entry = {
+        ttlMs,
+        value: null,
+        fetchedAt: 0,
+        inFlight: null,
+        generation: 0,
+        hits: 0,
+        coalesced: 0,
+        misses: 0,
+      };
+      this.entries.set(key, entry);
+    } else {
+      entry.ttlMs = ttlMs;
+    }
+    return entry;
+  }
+
+  invalidate(key) {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    entry.generation++;
+    entry.value = null;
+    entry.fetchedAt = 0;
+    entry.inFlight = null;
+  }
+
+  invalidateAll() {
+    for (const key of this.entries.keys()) {
+      this.invalidate(key);
+    }
+  }
+
+  async getOrFetch(key, ttlMs, fetcher) {
+    const entry = this._getEntry(key, ttlMs);
+    const now = Date.now();
+
+    if (entry.value && now - entry.fetchedAt < entry.ttlMs) {
+      entry.hits++;
+      return {
+        ...entry.value,
+        cacheState: 'hit',
+        ageMs: now - entry.fetchedAt,
+      };
+    }
+
+    if (entry.inFlight) {
+      entry.coalesced++;
+      const shared = await entry.inFlight;
+      return {
+        ...shared,
+        cacheState: 'coalesced',
+        ageMs: 0,
+      };
+    }
+
+    entry.misses++;
+    const gen = entry.generation;
+    const promise = (async () => {
+      try {
+        const result = await fetcher();
+        if (result && result.statusCode === 200 && result.body && entry.generation === gen) {
+          entry.value = result;
+          entry.fetchedAt = Date.now();
+        }
+        return result;
+      } finally {
+        if (entry.inFlight === promise) {
+          entry.inFlight = null;
+        }
+      }
+    })();
+
+    entry.inFlight = promise;
+    const result = await promise;
+    return {
+      ...result,
+      cacheState: 'miss',
+      ageMs: 0,
+    };
+  }
+
+  getStats() {
+    const now = Date.now();
+    const out = {};
+    for (const [key, e] of this.entries.entries()) {
+      out[key] = {
+        ttl_ms: e.ttlMs,
+        cached: Boolean(e.value && now - e.fetchedAt < e.ttlMs),
+        age_ms: e.value ? now - e.fetchedAt : null,
+        in_flight: Boolean(e.inFlight),
+        hits: e.hits,
+        coalesced: e.coalesced,
+        misses: e.misses,
+      };
+    }
+    return out;
+  }
+}
+
+const espReadCache = new EspReadCache();
+
 tunnel.on('frame', (jpeg) => {
   streamHub.upstreamConnected = true;
   streamHub.upstreamIp = 'wss-tunnel';
@@ -992,21 +1134,39 @@ tunnel.on('frame', (jpeg) => {
 });
 
 tunnel.on('status', () => {
-  if (tunnel.isEspConnected() && streamHub.subscriberCount > 0 && !isDirectLanConnected()) {
-    tunnel.setStreamWanted(true);
+  if (tunnel.isEspConnected()) {
+    syncEspTarget(getEspIp());
+    if (streamHub.subscriberCount > 0 && !isDirectLanConnected()) {
+      tunnel.setStreamWanted(true);
+    }
+  } else {
+    espReadCache.invalidateAll();
+    if (!isDirectLanConnected()) {
+      lastEspTelemetry = null;
+      if (streamHub.upstreamIp === 'wss-tunnel') {
+        streamHub.upstreamConnected = false;
+      }
+    }
   }
   broadcastEventsSnapshot();
 });
 
 function syncEspTarget(ip) {
   if (ip === lastKnownEspIp) return;
+  const prevIp = lastKnownEspIp;
   lastKnownEspIp = ip;
+  if (prevIp !== null) {
+    espReadCache.invalidateAll();
+  }
   audioRelay.setEspIp(ip);
   streamHub.onEspIpChanged(ip);
 }
 
 for (const evt of ['status', 'connected', 'disconnected', 'found', 'lost', 'change']) {
   discovery.on(evt, () => {
+    if (evt === 'disconnected' || evt === 'lost') {
+      espReadCache.invalidateAll();
+    }
     syncEspTarget(getEspIp());
     broadcastEventsSnapshot();
   });
@@ -1016,70 +1176,122 @@ recorder.on('status', () => {
   broadcastEventsSnapshot();
 });
 
+function fetchEspGetBuffered(apiPath, timeoutMs = 8000) {
+  if (!isDirectLanConnected() && tunnel.isEspConnected()) {
+    return tunnel.proxyHttp('GET', apiPath, '', { timeoutMs }).then((resp) => ({
+      statusCode: resp.statusCode || 200,
+      contentType: resp.contentType || 'application/json; charset=utf-8',
+      body: Buffer.isBuffer(resp.body) ? resp.body : Buffer.from(resp.body || ''),
+      transport: 'wss-tunnel',
+      espIp: tunnel.espInfo.ip || null,
+    }));
+  }
+
+  return new Promise((resolve, reject) => {
+    const espIp = discovery.getState().ip;
+    if (!espIp) {
+      reject(
+        Object.assign(
+          new Error('ESP32-CAM not discovered yet. Trigger POST /bridge/discover or POST /bridge/set-ip.'),
+          { statusCode: 503 }
+        )
+      );
+      return;
+    }
+
+    const req = http.request(
+      {
+        host: espIp,
+        port: 80,
+        path: apiPath,
+        method: 'GET',
+        timeout: timeoutMs,
+        headers: {
+          Host: espIp,
+          'X-Pair-Token': PAIR_TOKEN,
+          Connection: 'close',
+        },
+      },
+      (upRes) => {
+        const chunks = [];
+        upRes.on('data', (c) => chunks.push(c));
+        upRes.on('end', () => {
+          resolve({
+            statusCode: upRes.statusCode || 502,
+            contentType: upRes.headers['content-type'] || 'application/json; charset=utf-8',
+            body: Buffer.concat(chunks),
+            transport: 'lan',
+            espIp,
+          });
+        });
+        upRes.on('error', (err) => reject(Object.assign(err, { statusCode: 502 })));
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(
+        Object.assign(new Error(`ESP32 request timed out after ${timeoutMs}ms`), { statusCode: 504 })
+      );
+    });
+    req.on('error', (err) => reject(Object.assign(err, { statusCode: err.statusCode || 502 })));
+    req.end();
+  });
+}
+
+async function fetchEspStatusCoalesced(timeoutMs = 8000) {
+  const result = await espReadCache.getOrFetch('/api/status', STATUS_CACHE_TTL_MS, async () => {
+    const resp = await fetchEspGetBuffered('/api/status', timeoutMs);
+    if (resp.statusCode === 200 && resp.body?.length) {
+      try {
+        lastEspTelemetry = JSON.parse(resp.body.toString('utf8'));
+      } catch {
+        // ignore malformed JSON
+      }
+    }
+    return resp;
+  });
+  return result;
+}
+
+async function fetchEspResolutionsCoalesced(timeoutMs = 8000) {
+  return espReadCache.getOrFetch('/api/camera/resolutions', RESOLUTIONS_CACHE_TTL_MS, () =>
+    fetchEspGetBuffered('/api/camera/resolutions', timeoutMs)
+  );
+}
+
+function sendCachedEspResponse(res, result) {
+  if (res.writableEnded || res.destroyed) return;
+  const headers = {
+    ...CORS_HEADERS,
+    'Content-Type': result.contentType || 'application/json; charset=utf-8',
+    'Content-Length': result.body.length,
+    'Cache-Control': 'no-store',
+    'X-ESP-Transport': result.transport,
+    'X-Bridge-Cache': result.cacheState,
+    'X-Bridge-Cache-Age-Ms': String(result.ageMs),
+  };
+  if (result.espIp) {
+    headers['X-ESP-IP'] = result.espIp;
+  }
+  res.writeHead(result.statusCode, headers);
+  res.end(result.body);
+}
+
 // ============================================================================
 // Telemetry & /ws/events Broadcaster (1.5s)
 // ============================================================================
 function pollEspTelemetry() {
   if (telemetryFetchInFlight) return;
-  if (!isDirectLanConnected() && tunnel.isEspConnected()) {
-    telemetryFetchInFlight = true;
-    tunnel
-      .proxyHttp('GET', '/api/status', '', { timeoutMs: 4000 })
-      .then((resp) => {
-        if (resp.statusCode === 200 && resp.body) {
-          try {
-            lastEspTelemetry = JSON.parse(resp.body.toString('utf8'));
-          } catch {}
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        telemetryFetchInFlight = false;
-      });
-    return;
-  }
-  const espIp = discovery.getState().ip;
-  if (!espIp) {
+  if (!isDirectLanConnected() && !tunnel.isEspConnected()) {
     lastEspTelemetry = null;
     return;
   }
   telemetryFetchInFlight = true;
-  const req = http.request(
-    {
-      host: espIp,
-      port: 80,
-      path: '/api/status',
-      method: 'GET',
-      timeout: 1200,
-      headers: {
-        Host: espIp,
-        'X-Pair-Token': PAIR_TOKEN,
-        Connection: 'close',
-      },
-    },
-    (res) => {
-      const chunks = [];
-      res.on('data', (c) => chunks.push(c));
-      res.on('end', () => {
-        telemetryFetchInFlight = false;
-        if (res.statusCode === 200) {
-          try {
-            lastEspTelemetry = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          } catch {
-            // ignore malformed JSON
-          }
-        }
-      });
-      res.on('error', () => {
-        telemetryFetchInFlight = false;
-      });
-    }
-  );
-  req.on('timeout', () => req.destroy());
-  req.on('error', () => {
-    telemetryFetchInFlight = false;
-  });
-  req.end();
+  fetchEspStatusCoalesced(4000)
+    .catch(() => {})
+    .finally(() => {
+      telemetryFetchInFlight = false;
+    });
 }
 
 function buildEventsPayload() {
@@ -1137,6 +1349,59 @@ eventsInterval.unref?.();
 // ============================================================================
 async function proxyToEsp(req, res, targetPathAndQuery) {
   const targetPath = targetPathAndQuery.startsWith('/') ? targetPathAndQuery : `/${targetPathAndQuery}`;
+  const qIdx = targetPath.indexOf('?');
+  const targetPathname = qIdx === -1 ? targetPath : targetPath.slice(0, qIdx);
+
+  // Invalidate status cache immediately on any mutating /esp/api/* request
+  const isApiMutation =
+    targetPathname.startsWith('/api/') &&
+    req.method !== 'GET' &&
+    req.method !== 'HEAD' &&
+    req.method !== 'OPTIONS';
+  if (isApiMutation) {
+    espReadCache.invalidate('/api/status');
+    if (targetPathname.startsWith('/api/system/reboot')) {
+      espReadCache.invalidate('/api/camera/resolutions');
+    }
+  }
+
+  // Coalesced short-TTL read caches for high-fanout multi-tab GET endpoints
+  if (req.method === 'GET' && targetPathname === '/api/status') {
+    try {
+      const result = await fetchEspStatusCoalesced(10_000);
+      sendCachedEspResponse(res, result);
+    } catch (err) {
+      if (!res.headersSent && !res.destroyed) {
+        sendJson(res, Number(err?.statusCode) || 502, {
+          ok: false,
+          error: err?.message || 'ESP32 status proxy error',
+          device_id: DEVICE_ID,
+        });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
+    return;
+  }
+
+  if (req.method === 'GET' && targetPathname === '/api/camera/resolutions') {
+    try {
+      const result = await fetchEspResolutionsCoalesced(10_000);
+      sendCachedEspResponse(res, result);
+    } catch (err) {
+      if (!res.headersSent && !res.destroyed) {
+        sendJson(res, Number(err?.statusCode) || 502, {
+          ok: false,
+          error: err?.message || 'ESP32 resolutions proxy error',
+          device_id: DEVICE_ID,
+        });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
+    return;
+  }
+
   const isLongOp =
     targetPath.startsWith('/api/sd/format') ||
     targetPath.startsWith('/api/sd/download') ||
@@ -1161,6 +1426,10 @@ async function proxyToEsp(req, res, targetPathAndQuery) {
         });
       } else if (!res.writableEnded) {
         res.end();
+      }
+    } finally {
+      if (isApiMutation) {
+        espReadCache.invalidate('/api/status');
       }
     }
     return;
@@ -1200,15 +1469,32 @@ async function proxyToEsp(req, res, targetPathAndQuery) {
       const respHeaders = {};
       for (const [k, v] of Object.entries(proxyRes.headers)) {
         const lk = k.toLowerCase();
-        if (HOP_BY_HOP_HEADERS.has(lk) || lk.startsWith('access-control-')) continue;
+        if (
+          HOP_BY_HOP_HEADERS.has(lk) ||
+          lk.startsWith('access-control-') ||
+          lk === 'cache-control' ||
+          lk === 'pragma' ||
+          lk === 'expires'
+        ) {
+          continue;
+        }
         respHeaders[k] = v;
       }
-      Object.assign(respHeaders, CORS_HEADERS, { 'X-ESP-IP': espIp });
+      Object.assign(respHeaders, CORS_HEADERS, {
+        'Cache-Control': 'no-store',
+        'X-ESP-IP': espIp,
+        'X-ESP-Transport': 'lan',
+      });
 
       res.writeHead(proxyRes.statusCode || 502, respHeaders);
       proxyRes.pipe(res);
 
+      if (isApiMutation) {
+        proxyRes.on('end', () => espReadCache.invalidate('/api/status'));
+      }
+
       proxyRes.on('error', (err) => {
+        if (isApiMutation) espReadCache.invalidate('/api/status');
         console.warn(`[Proxy] Upstream response error (${targetPath}): ${err.message}`);
         if (!res.writableEnded) res.destroy();
       });
@@ -1222,6 +1508,7 @@ async function proxyToEsp(req, res, targetPathAndQuery) {
   });
 
   proxyReq.on('error', (err) => {
+    if (isApiMutation) espReadCache.invalidate('/api/status');
     const status = err.code === 'ETIMEDOUT' ? 504 : 502;
     if (!res.headersSent) {
       sendJson(res, status, {
@@ -1396,7 +1683,10 @@ const server = http.createServer(async (req, res) => {
 
   // Handle CORS & Private Network Access preflight on EVERY route
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, CORS_HEADERS);
+    res.writeHead(204, {
+      ...CORS_HEADERS,
+      'Content-Length': '0',
+    });
     res.end();
     return;
   }
@@ -1428,6 +1718,7 @@ const server = http.createServer(async (req, res) => {
         ffmpeg: Boolean(recorder.ffmpegAvailable),
         recordings_dir: RECORDINGS_DIR,
         stream: streamHub.getStats(),
+        cache: espReadCache.getStats(),
       });
       return;
     }
@@ -1503,7 +1794,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/esp' || pathname.startsWith('/esp/')) {
       const stripped = rawUrl.replace(/^\/esp(?=\/|\?|$)/, '') || '/';
       const target = stripped.startsWith('?') ? `/${stripped}` : stripped;
-      proxyToEsp(req, res, target);
+      await proxyToEsp(req, res, target);
       return;
     }
 

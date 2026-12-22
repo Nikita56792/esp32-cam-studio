@@ -3,80 +3,135 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#090b10">
-  <meta name="description" content="Веб-студия управления ESP32-CAM (ESP32CAM-7F9D5C): MJPEG-трансляция, запись, SD и Mac Finder, HW-508 Audio Studio.">
+  <meta name="theme-color" content="#0b0b0d">
+  <meta name="description" content="Веб-студия управления ESP32-CAM (ESP32CAM-7F9D5C): MJPEG-трансляция, запись, SD и Mac Finder, ES7148 + PAM8403 I2S Audio Studio.">
   <title>ESP32-CAM Studio // 7F9D5C</title>
   <link rel="manifest" href="manifest.json">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('esp32cam_theme');
+        var t = (saved === 'light' || saved === 'dark')
+          ? saved
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.dataset.theme = t;
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', t === 'light' ? '#f5f5f7' : '#0b0b0d');
+      } catch (e) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="css/tokens.css">
   <link rel="stylesheet" href="css/components.css">
 </head>
 <body>
   <div class="studio-app">
     <!-- ===================================================================
-         TOP BAR
+         COMPACT SINGLE-ROW APPLE TOPBAR
          =================================================================== -->
     <header class="topbar">
-      <div class="topbar-brand">
+      <div class="topbar-left">
         <div class="brand-mark" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
             <circle cx="12" cy="13" r="3"/>
           </svg>
         </div>
-        <div class="brand-titles">
-          <h1 class="brand-name">ESP32-CAM Studio</h1>
-          <span class="brand-sub">OV2640 · Автоподключение</span>
-        </div>
-      </div>
-
-      <div class="topbar-telemetry">
+        <h1 class="brand-name">ESP32-CAM</h1>
         <div id="connBadge" class="pill is-connecting" data-state="connecting">
           <span class="dot"></span>
           <span id="connText">Подключение…</span>
         </div>
-        <span id="wifiRssiPill" class="pill mono" title="Уровень сигнала Wi-Fi">Wi-Fi — dBm</span>
+        <span id="wifiRssiPill" class="pill mono" title="Уровень сигнала Wi-Fi">Wi-Fi —</span>
+      </div>
+
+      <nav class="studio-nav" role="tablist" aria-label="Разделы студии">
+        <button class="nav-tab active" type="button" role="tab" aria-selected="true" data-tab="live">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="23 7 16 12 23 17 23 7"/>
+            <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+          </svg>
+          <span>Эфир</span>
+        </button>
+
+        <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="record">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            <circle cx="12" cy="12" r="3" fill="currentColor"/>
+          </svg>
+          <span>Запись</span>
+        </button>
+
+        <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="finder">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+          </svg>
+          <span>Файлы</span>
+        </button>
+
+        <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="audio">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+          </svg>
+          <span>Аудио</span>
+        </button>
+      </nav>
+
+      <div class="topbar-right">
+        <!-- Master Speaker Volume Widget -->
+        <div id="masterVolWrap" class="master-vol">
+          <button id="btnMasterMute" class="master-vol-btn" type="button" title="Выкл/вкл звук динамика (V)" aria-label="Отключить звук">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+          </button>
+          <input id="rngMasterVol" class="master-vol-slider" type="range" min="0" max="100" step="1" value="80" aria-label="Общая громкость динамика">
+          <span id="valMasterVol" class="master-vol-val mono">80%</span>
+          <button id="btnMasterStop" class="master-vol-stop hidden" type="button" title="Остановить воспроизведение (Esc)" aria-label="Стоп звук">■</button>
+        </div>
+
+        <!-- Multi-Tab Controls -->
+        <div class="multitab-group">
+          <span id="multiTabBadge" class="tab-count-pill mono" title="Синхронизированные вкладки студии">1 вкл.</span>
+          <button id="btnNewTab" class="icon-btn" type="button" title="Открыть новую синхронизированную вкладку" aria-label="Новая вкладка">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="3" ry="3"/>
+              <line x1="12" y1="8" x2="12" y2="16"/>
+              <line x1="8" y1="12" x2="16" y2="12"/>
+            </svg>
+          </button>
+          <button id="btnPipToggle" class="icon-btn" type="button" title="Мини-окно камеры (PiP) на других вкладках" aria-label="Мини-окно PiP">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="2.5" ry="2.5"/>
+              <rect x="11.5" y="11" width="8" height="6" rx="1.2" fill="currentColor" stroke="none"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Theme Switcher -->
+        <button id="btnThemeToggle" class="icon-btn" type="button" title="Светлая / тёмная тема (T)" aria-label="Переключить тему">
+          <svg id="iconThemeSun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <line x1="12" y1="2" x2="12" y2="4"/>
+            <line x1="12" y1="20" x2="12" y2="22"/>
+            <line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/>
+            <line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/>
+            <line x1="2" y1="12" x2="4" y2="12"/>
+            <line x1="20" y1="12" x2="22" y2="12"/>
+            <line x1="4.93" y1="19.07" x2="6.34" y2="17.66"/>
+            <line x1="17.66" y1="6.34" x2="19.07" y2="4.93"/>
+          </svg>
+          <svg id="iconThemeMoon" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
       </div>
     </header>
-
-    <!-- ===================================================================
-         NAVIGATION TABS
-         =================================================================== -->
-    <nav class="studio-nav" role="tablist" aria-label="Разделы студии">
-      <button class="nav-tab active" type="button" role="tab" aria-selected="true" data-tab="live">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polygon points="23 7 16 12 23 17 23 7"/>
-          <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
-        </svg>
-        <span>Прямой эфир</span>
-      </button>
-
-      <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="record">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"/>
-          <circle cx="12" cy="12" r="3" fill="currentColor"/>
-        </svg>
-        <span>Студия записи</span>
-      </button>
-
-      <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="finder">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-        </svg>
-        <span>Файлы и SD</span>
-      </button>
-
-      <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="audio">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
-          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
-          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
-        </svg>
-        <span>Аудио и динамик</span>
-      </button>
-    </nav>
 
     <!-- ===================================================================
          MAIN WORKSPACE
@@ -96,7 +151,7 @@
 
               <div id="streamPlaceholder" class="stream-placeholder">
                 <div class="placeholder-ring">
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M23 7l-7 5 7 5V7z"/>
                     <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
                   </svg>
@@ -143,7 +198,7 @@
                   </svg>
                   <span class="btn-label">Вспышка</span>
                 </button>
-                <button id="btnFullscreen" class="btn" type="button" title="На весь экран">
+                <button id="btnFullscreen" class="btn" type="button" title="На весь экран" aria-label="На весь экран">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <polyline points="15 3 21 3 21 9"/>
                     <polyline points="9 21 3 21 3 15"/>
@@ -155,20 +210,20 @@
             </div>
           </div>
 
-          <!-- Right: Camera Control Deck -->
+          <!-- Right: Compact Camera Control Deck -->
           <aside class="controls-column">
             <div class="studio-card">
               <div class="card-header">
                 <div class="card-title-group">
                   <div class="card-icon">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                       <circle cx="12" cy="12" r="3"/>
                       <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
                     </svg>
                   </div>
                   <div>
                     <h2 class="card-title">Сенсор OV2640</h2>
-                    <p class="card-subtitle">Разрешение, оптика и экспозиция</p>
+                    <p class="card-subtitle">Разрешение, свет и оптика</p>
                   </div>
                 </div>
                 <button id="btnCamReset" class="btn btn-sm btn-ghost" type="button">Сброс</button>
@@ -178,7 +233,7 @@
                 <!-- Resolution Grid -->
                 <div>
                   <div class="section-label">
-                    <span>Разрешение и ожидаемый FPS</span>
+                    <span>Разрешение и FPS</span>
                   </div>
                   <div id="resolutionGrid" class="resolution-grid">
                     <button type="button" class="res-btn" data-framesize="6">
@@ -210,7 +265,7 @@
 
                 <!-- Select Fallback & Expected FPS Info -->
                 <div class="field">
-                  <label for="selFramesize">Точный выбор формата кадра</label>
+                  <label for="selFramesize">Формат кадра</label>
                   <select id="selFramesize" class="select">
                     <option value="0">96X96 (96×96)</option>
                     <option value="1">QQVGA (160×120)</option>
@@ -230,12 +285,10 @@
                 </div>
 
                 <div id="expectedFpsInfo" class="info-banner mono">
-                  SVGA 800×600 · Ожидаемо: ~14-22 FPS · Рекомендуемое качество JPEG: 12
+                  SVGA 800×600 · Ожидаемо: ~14-22 FPS · JPEG: 12
                 </div>
 
-                <div class="divider"></div>
-
-                <!-- Sliders -->
+                <!-- Essential Sliders -->
                 <div class="slider-row">
                   <div class="slider-head">
                     <label for="rngQuality">Качество JPEG (меньше = чётче)</label>
@@ -246,7 +299,7 @@
 
                 <div class="slider-row">
                   <div class="slider-head">
-                    <label for="rngFlash">Яркость вспышки (GPIO 4)</label>
+                    <label for="rngFlash">Вспышка (GPIO 4)</label>
                     <span id="valFlash" class="slider-val">0</span>
                   </div>
                   <input id="rngFlash" type="range" min="0" max="255" step="1" value="0">
@@ -257,7 +310,7 @@
                     <label>Светодиод платы (GPIO 33)</label>
                     <span id="statusLedStateText" class="slider-val">Авто</span>
                   </div>
-                  <div id="statusLedModes" class="segmented" style="margin-top:6px;">
+                  <div id="statusLedModes" class="segmented">
                     <button type="button" class="seg-btn active" data-led-mode="auto">Авто</button>
                     <button type="button" class="seg-btn" data-led-mode="on">Вкл</button>
                     <button type="button" class="seg-btn" data-led-mode="off">Выкл</button>
@@ -265,68 +318,71 @@
                   </div>
                 </div>
 
-                <div class="slider-row">
-                  <div class="slider-head">
-                    <label for="rngBrightness">Яркость</label>
-                    <span id="valBrightness" class="slider-val">0</span>
+                <!-- Collapsible Advanced OV2640 Optics & Sensor Controls -->
+                <details class="compact-details">
+                  <summary>Оптика и сенсор</summary>
+                  <div class="compact-details-body">
+                    <div class="slider-row">
+                      <div class="slider-head">
+                        <label for="rngBrightness">Яркость</label>
+                        <span id="valBrightness" class="slider-val">0</span>
+                      </div>
+                      <input id="rngBrightness" type="range" min="-2" max="2" step="1" value="0">
+                    </div>
+
+                    <div class="slider-row">
+                      <div class="slider-head">
+                        <label for="rngContrast">Контраст</label>
+                        <span id="valContrast" class="slider-val">0</span>
+                      </div>
+                      <input id="rngContrast" type="range" min="-2" max="2" step="1" value="0">
+                    </div>
+
+                    <div class="slider-row">
+                      <div class="slider-head">
+                        <label for="rngSaturation">Насыщенность</label>
+                        <span id="valSaturation" class="slider-val">0</span>
+                      </div>
+                      <input id="rngSaturation" type="range" min="-2" max="2" step="1" value="0">
+                    </div>
+
+                    <div class="toggle-grid">
+                      <label class="toggle-item">
+                        <span>Зеркало (H)</span>
+                        <input id="chkHmirror" type="checkbox">
+                      </label>
+                      <label class="toggle-item">
+                        <span>Переворот (V)</span>
+                        <input id="chkVflip" type="checkbox">
+                      </label>
+                      <label class="toggle-item">
+                        <span>Авто ББ (AWB)</span>
+                        <input id="chkAwb" type="checkbox" checked>
+                      </label>
+                      <label class="toggle-item">
+                        <span>Авто эксп. (AEC)</span>
+                        <input id="chkAec" type="checkbox" checked>
+                      </label>
+                      <label class="toggle-item">
+                        <span>Авто усил. (AGC)</span>
+                        <input id="chkAgc" type="checkbox" checked>
+                      </label>
+                    </div>
+
+                    <div class="field">
+                      <label for="selSpecialEffect">Спецэффект сенсора</label>
+                      <select id="selSpecialEffect" class="select">
+                        <option value="0" selected>Без эффекта</option>
+                        <option value="1">Негатив</option>
+                        <option value="2">Чёрно-белый</option>
+                        <option value="3">Красный оттенок</option>
+                        <option value="4">Зелёный оттенок</option>
+                        <option value="5">Синий оттенок</option>
+                        <option value="6">Сепия</option>
+                      </select>
+                    </div>
                   </div>
-                  <input id="rngBrightness" type="range" min="-2" max="2" step="1" value="0">
-                </div>
-
-                <div class="slider-row">
-                  <div class="slider-head">
-                    <label for="rngContrast">Контраст</label>
-                    <span id="valContrast" class="slider-val">0</span>
-                  </div>
-                  <input id="rngContrast" type="range" min="-2" max="2" step="1" value="0">
-                </div>
-
-                <div class="slider-row">
-                  <div class="slider-head">
-                    <label for="rngSaturation">Насыщенность</label>
-                    <span id="valSaturation" class="slider-val">0</span>
-                  </div>
-                  <input id="rngSaturation" type="range" min="-2" max="2" step="1" value="0">
-                </div>
-
-                <div class="divider"></div>
-
-                <!-- Sensor Checkboxes -->
-                <div class="toggle-grid">
-                  <label class="toggle-item">
-                    <span>Зеркало (H)</span>
-                    <input id="chkHmirror" type="checkbox">
-                  </label>
-                  <label class="toggle-item">
-                    <span>Переворот (V)</span>
-                    <input id="chkVflip" type="checkbox">
-                  </label>
-                  <label class="toggle-item">
-                    <span>Авто ББ (AWB)</span>
-                    <input id="chkAwb" type="checkbox" checked>
-                  </label>
-                  <label class="toggle-item">
-                    <span>Авто эксп. (AEC)</span>
-                    <input id="chkAec" type="checkbox" checked>
-                  </label>
-                  <label class="toggle-item">
-                    <span>Авто усил. (AGC)</span>
-                    <input id="chkAgc" type="checkbox" checked>
-                  </label>
-                </div>
-
-                <div class="field">
-                  <label for="selSpecialEffect">Спецэффект сенсора</label>
-                  <select id="selSpecialEffect" class="select">
-                    <option value="0" selected>Без эффекта</option>
-                    <option value="1">Негатив</option>
-                    <option value="2">Чёрно-белый</option>
-                    <option value="3">Красный оттенок</option>
-                    <option value="4">Зелёный оттенок</option>
-                    <option value="5">Синий оттенок</option>
-                    <option value="6">Сепия</option>
-                  </select>
-                </div>
+                </details>
               </div>
             </div>
           </aside>
@@ -362,7 +418,7 @@
             <div class="card-header">
               <div class="card-title-group">
                 <div class="card-icon">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
                     <circle cx="12" cy="13" r="4"/>
                   </svg>
@@ -397,7 +453,7 @@
             <div class="card-header">
               <div class="card-title-group">
                 <div class="card-icon crimson">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <polygon points="23 7 16 12 23 17 23 7"/>
                     <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
                   </svg>
@@ -444,7 +500,7 @@
             <div class="card-header">
               <div class="card-title-group">
                 <div class="card-icon amber">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <circle cx="12" cy="12" r="10"/>
                     <polyline points="12 6 12 12 16 14"/>
                   </svg>
@@ -516,7 +572,7 @@
             <div class="card-header">
               <div class="card-title-group">
                 <div class="card-icon">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
                     <line x1="8" y1="21" x2="16" y2="21"/>
                     <line x1="12" y1="17" x2="12" y2="21"/>
@@ -554,7 +610,7 @@
             <div class="card-header">
               <div class="card-title-group">
                 <div class="card-icon emerald">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M6 2h9l5 5v15a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/>
                     <line x1="9" y1="6" x2="9" y2="10"/>
                     <line x1="13" y1="6" x2="13" y2="10"/>
@@ -598,7 +654,7 @@
       </section>
 
       <!-- =================================================================
-           TAB 4: HW-508 AUDIO STUDIO
+           TAB 4: ES7148 + PAM8403 I2S AUDIO STUDIO
            ================================================================= -->
       <section id="tab-audio" class="tab-panel" role="tabpanel">
         <div class="audio-grid">
@@ -607,7 +663,7 @@
             <div class="card-header">
               <div class="card-title-group">
                 <div class="card-icon">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
                     <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
                     <line x1="12" y1="19" x2="12" y2="23"/>
@@ -616,7 +672,7 @@
                 </div>
                 <div>
                   <h2 class="card-title">Живой микрофон и рация (PTT)</h2>
-                  <p class="card-subtitle">Поток PCM 8 кГц через WebSocket → HW-508</p>
+                  <p class="card-subtitle">ES7148 + PAM8403 (I2S Hi-Fi 16 кГц) через WebSocket</p>
                 </div>
               </div>
               <button id="btnAudioStopAll" class="btn btn-sm btn-danger" type="button">Стоп звук</button>
@@ -655,87 +711,92 @@
               </div>
 
               <label class="toggle-item">
-                <span>Пьезо-эквалайзер (только для пищалки HW-508)</span>
+                <span>Пьезо-эквалайзер (только для зуммера HW-508)</span>
                 <input id="chkPiezoEq" type="checkbox">
               </label>
             </div>
           </article>
 
-          <!-- HW-508 Pinout & Music Player -->
-          <div style="display:flex; flex-direction:column; gap:var(--space-5);">
+          <!-- Audio Output Config & Music Player -->
+          <div class="audio-stack" style="display:flex; flex-direction:column; gap:var(--space-4, 14px);">
             <!-- Hardware Audio Config -->
             <article class="studio-card">
               <div class="card-header">
                 <div class="card-title-group">
                   <div class="card-icon emerald">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <rect x="4" y="4" width="16" height="16" rx="2"/>
-                      <rect x="9" y="9" width="6" height="6"/>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
                     </svg>
                   </div>
                   <div>
-                    <h2 class="card-title">Аудиовыход: ES7148 I2S / HW-508</h2>
-                    <p class="card-subtitle">Freenove ES7148 + PAM8403 (I2S Hi-Fi 16-bit) или PWM</p>
+                    <h2 class="card-title">Динамик и усилитель</h2>
+                    <p class="card-subtitle">ES7148 + PAM8403 (I2S Hi-Fi 16 кГц)</p>
                   </div>
                 </div>
                 <button id="btnSaveAudioCfg" class="btn btn-sm btn-primary" type="button">Применить</button>
               </div>
               <div class="card-body">
-                <div class="field">
-                  <label for="audioBackendSel">Режим вывода звука</label>
-                  <select id="audioBackendSel" class="select">
-                    <option value="i2s" selected>I2S ЦАП Freenove ES7148 + PAM8403 (Hi-Fi 16-bit / 16 кГц)</option>
-                    <option value="pwm">PWM Зуммер HW-508 (GPIO 13)</option>
-                  </select>
-                </div>
-
-                <div class="info-banner mono" style="font-size:11px;margin:8px 0;">
-                  I2S Freenove: SCK→U0T(1) · BCK→13 · DIN→12 · LCK→U0R(3) · VCC→5V · GND→GND
-                </div>
-
-                <div class="field-grid">
-                  <div class="field">
-                    <label for="audioPinSel">Сигнальный пин</label>
-                    <select id="audioPinSel" class="select mono">
-                      <option value="13" selected>GPIO 13 (по умолчанию)</option>
-                      <option value="12">GPIO 12</option>
-                      <option value="14">GPIO 14</option>
-                      <option value="15">GPIO 15</option>
-                      <option value="2">GPIO 2</option>
-                      <option value="16">GPIO 16</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label for="audioDiffPinSel">Дифф. пин (противофаза)</label>
-                    <select id="audioDiffPinSel" class="select mono">
-                      <option value="12" selected>GPIO 12 (+6 дБ мост)</option>
-                      <option value="13">GPIO 13</option>
-                      <option value="14">GPIO 14</option>
-                      <option value="15">GPIO 15</option>
-                      <option value="2">GPIO 2</option>
-                      <option value="-1">Отключён</option>
-                    </select>
-                  </div>
-                </div>
-
                 <div class="slider-row">
                   <div class="slider-head">
-                    <label for="rngAudioVol">Громкость зуммера</label>
-                    <span id="valAudioVol" class="slider-val">85%</span>
+                    <label for="rngAudioVol">Громкость динамика</label>
+                    <span id="valAudioVol" class="slider-val">80%</span>
                   </div>
-                  <input id="rngAudioVol" type="range" min="0" max="100" step="1" value="85">
+                  <input id="rngAudioVol" type="range" min="0" max="100" step="1" value="80">
                 </div>
 
-                <div class="toggle-grid">
-                  <label class="toggle-item">
-                    <span>Дифф. режим 2× (+6 дБ)</span>
-                    <input id="chkAudioDiff" type="checkbox">
-                  </label>
-                  <label class="toggle-item">
-                    <span>Акустический буст</span>
-                    <input id="chkAudioBoost" type="checkbox" checked>
-                  </label>
-                </div>
+                <label class="toggle-item">
+                  <span>Акустический буст</span>
+                  <input id="chkAudioBoost" type="checkbox" checked>
+                </label>
+
+                <details class="compact-details">
+                  <summary>Пины и режим вывода</summary>
+                  <div class="compact-details-body">
+                    <div class="field">
+                      <label for="audioBackendSel">Режим вывода звука</label>
+                      <select id="audioBackendSel" class="select">
+                        <option value="i2s" selected>I2S ЦАП ES7148 + PAM8403 (Hi-Fi 16-bit / 16 кГц)</option>
+                        <option value="pwm">PWM Зуммер HW-508 (GPIO 13)</option>
+                      </select>
+                    </div>
+
+                    <div class="info-banner mono">
+                      I2S Freenove: SCK→U0T(1) · BCK→13 · DIN→12 · LCK→U0R(3) · VCC→5V · GND→GND
+                    </div>
+
+                    <div class="field-grid">
+                      <div class="field">
+                        <label for="audioPinSel">Сигнальный пин (PWM)</label>
+                        <select id="audioPinSel" class="select mono">
+                          <option value="13" selected>GPIO 13 (по умолчанию)</option>
+                          <option value="12">GPIO 12</option>
+                          <option value="14">GPIO 14</option>
+                          <option value="15">GPIO 15</option>
+                          <option value="2">GPIO 2</option>
+                          <option value="16">GPIO 16</option>
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label for="audioDiffPinSel">Дифф. пин (противофаза)</label>
+                        <select id="audioDiffPinSel" class="select mono">
+                          <option value="12" selected>GPIO 12 (+6 дБ мост)</option>
+                          <option value="13">GPIO 13</option>
+                          <option value="14">GPIO 14</option>
+                          <option value="15">GPIO 15</option>
+                          <option value="2">GPIO 2</option>
+                          <option value="-1">Отключён</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <label class="toggle-item">
+                      <span>Дифф. режим 2× (+6 дБ)</span>
+                      <input id="chkAudioDiff" type="checkbox">
+                    </label>
+                  </div>
+                </details>
               </div>
             </article>
 
@@ -744,7 +805,7 @@
               <div class="card-header">
                 <div class="card-title-group">
                   <div class="card-icon amber">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                       <path d="M9 18V5l12-2v13"/>
                       <circle cx="6" cy="18" r="3"/>
                       <circle cx="18" cy="16" r="3"/>
@@ -752,7 +813,7 @@
                   </div>
                   <div>
                     <h2 class="card-title">Воспроизведение аудиофайла</h2>
-                    <p class="card-subtitle">MP3, WAV, OGG, M4A → ресемплинг 8 кГц PCM</p>
+                    <p class="card-subtitle">MP3, WAV, OGG, M4A → ES7148 + PAM8403 (I2S Hi-Fi 16 кГц)</p>
                   </div>
                 </div>
               </div>
@@ -782,14 +843,14 @@
             <div class="card-header">
               <div class="card-title-group">
                 <div class="card-icon crimson">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
                     <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
                   </svg>
                 </div>
                 <div>
                   <h2 class="card-title">Сирены, мелодии и генератор тона</h2>
-                  <p class="card-subtitle">Аппаратный LEDC синтез на ESP32 без нагрузки на Wi-Fi</p>
+                  <p class="card-subtitle">Встроенный синтез ESP32 → ES7148 + PAM8403 (I2S Hi-Fi 16 кГц)</p>
                 </div>
               </div>
             </div>
@@ -827,7 +888,7 @@
               <div class="audio-grid" style="align-items:end;">
                 <div class="slider-row">
                   <div class="slider-head">
-                    <label for="rngToneFreq">Частота генератора (резонанс HW-508 ~2400 Гц)</label>
+                    <label for="rngToneFreq">Частота генератора тона (100 – 8000 Гц)</label>
                     <span id="valToneFreq" class="slider-val">2400 Гц</span>
                   </div>
                   <input id="rngToneFreq" type="range" min="100" max="8000" step="10" value="2400">
@@ -882,6 +943,23 @@
       </section>
     </main>
   </div>
+
+  <!-- =====================================================================
+       FLOATING PIP MINI-PREVIEW
+       ===================================================================== -->
+  <aside id="pipDock" class="pip-dock hidden" aria-label="Мини-просмотр камеры">
+    <div class="pip-stage">
+      <canvas id="pipCanvas" width="320" height="240"></canvas>
+      <div class="pip-overlay-top">
+        <span id="pipFps" class="hud-chip emerald">-- FPS</span>
+        <div class="pip-actions">
+          <button id="btnPipPhoto" class="pip-btn" type="button" title="Быстрое фото">📷</button>
+          <button id="btnPipExpand" class="pip-btn" type="button" title="Открыть эфир">⤢</button>
+          <button id="btnPipClose" class="pip-btn" type="button" title="Скрыть PiP">✕</button>
+        </div>
+      </div>
+    </div>
+  </aside>
 
   <!-- =====================================================================
        MODAL: FILE PREVIEW
