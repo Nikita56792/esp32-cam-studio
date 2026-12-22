@@ -74,7 +74,7 @@
           <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
           <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
         </svg>
-        <span>Аудио HW-508</span>
+        <span>Аудио и динамик</span>
       </button>
     </nav>
 
@@ -655,8 +655,8 @@
               </div>
 
               <label class="toggle-item">
-                <span>Пьезо-эквалайзер (ВЧ-фильтр для HW-508)</span>
-                <input id="chkPiezoEq" type="checkbox" checked>
+                <span>Пьезо-эквалайзер (только для пищалки HW-508)</span>
+                <input id="chkPiezoEq" type="checkbox">
               </label>
             </div>
           </article>
@@ -674,13 +674,25 @@
                     </svg>
                   </div>
                   <div>
-                    <h2 class="card-title">Конфигурация HW-508</h2>
-                    <p class="card-subtitle">GPIO 13 + опциональный дифференциальный GPIO 12 (+6 дБ)</p>
+                    <h2 class="card-title">Аудиовыход: ES7148 I2S / HW-508</h2>
+                    <p class="card-subtitle">Freenove ES7148 + PAM8403 (I2S Hi-Fi 16-bit) или PWM</p>
                   </div>
                 </div>
                 <button id="btnSaveAudioCfg" class="btn btn-sm btn-primary" type="button">Применить</button>
               </div>
               <div class="card-body">
+                <div class="field">
+                  <label for="audioBackendSel">Режим вывода звука</label>
+                  <select id="audioBackendSel" class="select">
+                    <option value="i2s" selected>I2S ЦАП Freenove ES7148 + PAM8403 (Hi-Fi 16-bit / 16 кГц)</option>
+                    <option value="pwm">PWM Зуммер HW-508 (GPIO 13)</option>
+                  </select>
+                </div>
+
+                <div class="info-banner mono" style="font-size:11px;margin:8px 0;">
+                  I2S Freenove: SCK→U0T(1) · BCK→13 · DIN→12 · LCK→U0R(3) · VCC→5V · GND→GND
+                </div>
+
                 <div class="field-grid">
                   <div class="field">
                     <label for="audioPinSel">Сигнальный пин</label>

@@ -7,9 +7,11 @@
  * - Max-Loud Sirens, Melodies, Resonance Frequency Tuner & Interactive Piano
  */
 
-const TARGET_SAMPLE_RATE = 8000;
-const CHUNK_SIZE = 512; // 512 bytes @ 8000 Hz = 64 ms per chunk
-const CHUNK_INTERVAL_MS = (CHUNK_SIZE / TARGET_SAMPLE_RATE) * 1000; // 64 ms
+const I2S_SAMPLE_RATE = 16000;
+const PWM_SAMPLE_RATE = 8000;
+const TARGET_SAMPLE_RATE = 16000;
+const CHUNK_SIZE = 1024; // 1024 samples @ 16000 Hz = 64 ms per chunk
+const CHUNK_INTERVAL_MS = 64;
 
 const PIANO_NOTES = [
   { note: 'C5',  freq: 523,  black: false, key: 'A' },
@@ -62,23 +64,44 @@ function clamp(v, lo, hi) {
 }
 
 /**
- * Downsample Float32 mono audio to 8000 Hz uint8 PCM with soft-clip loudness boost.
+ * Downsample Float32 mono audio to Int16 signed PCM with clean soft-clip limiter (Hi-Fi 16-bit).
  */
-function floatToUint8Pcm(floatSamples, srcRate, gain = 1.0) {
-  const ratio = srcRate / TARGET_SAMPLE_RATE;
+function floatToInt16Pcm(floatSamples, srcRate, targetRate, gain = 1.0) {
+  const ratio = srcRate / targetRate;
   const outLen = Math.max(1, Math.floor(floatSamples.length / ratio));
-  const out = new Uint8Array(outLen);
+  const out = new Int16Array(outLen);
   for (let i = 0; i < outLen; i++) {
     const srcIdx = i * ratio;
     const i0 = Math.floor(srcIdx);
     const i1 = Math.min(floatSamples.length - 1, i0 + 1);
     const frac = srcIdx - i0;
     const raw = floatSamples[i0] * (1 - frac) + floatSamples[i1] * frac;
-    // Soft-clipping saturator keeps piezo loud without harsh wraparound
     const boosted = Math.tanh(raw * gain);
-    out[i] = clamp(Math.round((boosted * 0.5 + 0.5) * 255), 0, 255);
+    out[i] = clamp(Math.round(boosted * 32767), -32768, 32767);
   }
   return out;
+}
+
+/**
+ * Pack Int16Array into wire frame: 'P','2' + little-endian int16 samples (for I2S Hi-Fi)
+ * or uint8 array (for legacy PWM mode).
+ */
+function packPcmWireFrame(int16Slice, isI2s) {
+  if (isI2s) {
+    const buf = new Uint8Array(2 + int16Slice.length * 2);
+    buf[0] = 0x50; // 'P'
+    buf[1] = 0x32; // '2'
+    const dv = new DataView(buf.buffer);
+    for (let i = 0; i < int16Slice.length; i++) {
+      dv.setInt16(2 + i * 2, int16Slice[i], true);
+    }
+    return buf;
+  }
+  const u8 = new Uint8Array(int16Slice.length);
+  for (let i = 0; i < int16Slice.length; i++) {
+    u8[i] = clamp(((int16Slice[i] + 32768) >> 8), 0, 255);
+  }
+  return u8;
 }
 
 export class AudioStudio {
@@ -114,7 +137,8 @@ export class AudioStudio {
     this._micHighpassNode = null;
     this._micPeakNode = null;
     this._resampleCarry = 0;
-    this._chunkBuf = new Uint8Array(CHUNK_SIZE);
+    this._audioBackend = 'i2s';
+    this._chunkBuf = new Int16Array(CHUNK_SIZE);
     this._chunkPos = 0;
 
     // Music Streamer state
@@ -159,6 +183,7 @@ export class AudioStudio {
     const $ = (id) => document.getElementById(id);
     this.el = {
       // HW-508 config
+      backendSel: $('audioBackendSel'),
       pinSel: $('audioPinSel'),
       diffPinSel: $('audioDiffPinSel'),
       chkDiff: $('chkAudioDiff'),
@@ -460,7 +485,17 @@ export class AudioStudio {
     return clamp(val / max, 0, 1);
   }
 
+  _getActiveSampleRate() {
+    return this._audioBackend === 'pwm' ? PWM_SAMPLE_RATE : I2S_SAMPLE_RATE;
+  }
+
+  _getActiveChunkSamples() {
+    return this._audioBackend === 'pwm' ? 512 : CHUNK_SIZE;
+  }
+
   _getConfigPayload() {
+    const backend = this.el.backendSel ? String(this.el.backendSel.value || 'i2s') : 'i2s';
+    this._audioBackend = backend === 'pwm' ? 'pwm' : 'i2s';
     const pin = this.el.pinSel ? parseInt(this.el.pinSel.value, 10) : 13;
     const diffPin = this.el.diffPinSel ? parseInt(this.el.diffPinSel.value, 10) : 12;
     const differential = this.el.chkDiff ? Boolean(this.el.chkDiff.checked) : false;
@@ -470,12 +505,13 @@ export class AudioStudio {
     const volume = volMax <= 1 ? Math.round(volRaw * 100) : Math.round((volRaw / volMax) * 100);
 
     return {
+      backend: this._audioBackend,
       pin: Number.isFinite(pin) ? pin : 13,
       diff_pin: Number.isFinite(diffPin) ? diffPin : 12,
       differential,
       volume: clamp(volume, 0, 100),
       boost,
-      sample_rate: TARGET_SAMPLE_RATE,
+      sample_rate: this._getActiveSampleRate(),
     };
   }
 
@@ -485,13 +521,16 @@ export class AudioStudio {
       if (this.el.btnSaveCfg) this.el.btnSaveCfg.disabled = true;
       await this._espJson('/api/audio/config', cfg, 'POST');
       this._cfgDirtyUntil = 0;
-      const modeLabel = cfg.differential
-        ? `GPIO ${cfg.pin} + GPIO ${cfg.diff_pin} (+6dB Diff)`
-        : `GPIO ${cfg.pin} (Normal)`;
-      this.toast(`HW-508 сохранён: ${modeLabel}, громкость ${cfg.volume}%`, 'success');
+      const modeLabel =
+        cfg.backend === 'i2s'
+          ? 'ES7148+PAM8403 I2S Hi-Fi (16 кГц)'
+          : cfg.differential
+            ? `HW-508 GPIO ${cfg.pin}+${cfg.diff_pin} (+6dB)`
+            : `HW-508 GPIO ${cfg.pin}`;
+      this.toast(`Аудио сохранено: ${modeLabel}, громкость ${cfg.volume}%`, 'success');
       this.log(`Audio config saved: ${JSON.stringify(cfg)}`);
     } catch (err) {
-      this.toast(`Ошибка сохранения HW-508: ${err.message}`, 'error');
+      this.toast(`Ошибка сохранения аудио: ${err.message}`, 'error');
     } finally {
       if (this.el.btnSaveCfg) this.el.btnSaveCfg.disabled = false;
     }
@@ -514,6 +553,10 @@ export class AudioStudio {
     // Do not overwrite user inputs while they are actively editing
     if (Date.now() < this._cfgDirtyUntil) return;
 
+    if (this.el.backendSel && typeof a.backend === 'string' && document.activeElement !== this.el.backendSel) {
+      this.el.backendSel.value = a.backend;
+      this._audioBackend = a.backend === 'pwm' ? 'pwm' : 'i2s';
+    }
     if (this.el.pinSel && typeof a.pin === 'number' && document.activeElement !== this.el.pinSel) {
       this.el.pinSel.value = String(a.pin);
     }
@@ -781,7 +824,9 @@ export class AudioStudio {
   }
 
   _ingestMicFloatBlock(samples, srcRate) {
-    const step = srcRate / TARGET_SAMPLE_RATE;
+    const sr = this._getActiveSampleRate();
+    const chunkSamples = this._getActiveChunkSamples();
+    const step = srcRate / sr;
     let pos = this._resampleCarry;
     const len = samples.length;
 
@@ -790,13 +835,16 @@ export class AudioStudio {
       const i1 = i0 + 1 < len ? i0 + 1 : i0;
       const frac = pos - i0;
       const sample = samples[i0] * (1 - frac) + samples[i1] * frac;
-      // Soft clip so loud speech fills dynamic range cleanly
-      const shaped = Math.tanh(sample * 1.15);
-      const u8 = clamp(Math.round((shaped * 0.5 + 0.5) * 255), 0, 255);
+      const shaped = Math.tanh(sample * 1.1);
+      const i16 = clamp(Math.round(shaped * 32767), -32768, 32767);
 
-      this._chunkBuf[this._chunkPos++] = u8;
-      if (this._chunkPos >= CHUNK_SIZE) {
-        this._sendPcmChunk(this._chunkBuf.slice());
+      this._chunkBuf[this._chunkPos++] = i16;
+      if (this._chunkPos >= chunkSamples) {
+        const wire = packPcmWireFrame(
+          this._chunkBuf.subarray(0, chunkSamples),
+          this._audioBackend === 'i2s'
+        );
+        this._sendPcmChunk(wire);
         this._chunkPos = 0;
       }
       pos += step;
@@ -967,7 +1015,7 @@ export class AudioStudio {
       // Apply Piezo EQ + Loudness Maximizer in OfflineAudioContext
       const pcm = await this._processBufferForPiezo(decoded);
       this._musicPcm = pcm;
-      this._musicDurationS = pcm.length / TARGET_SAMPLE_RATE;
+      this._musicDurationS = pcm.length / this._getActiveSampleRate();
       this._musicOffset = 0;
 
       if (this.el.musicFileName) {
@@ -1060,9 +1108,10 @@ export class AudioStudio {
       return await offline.startRendering();
     };
 
+    const targetRate = this._getActiveSampleRate();
     try {
-      rendered = await tryRender(TARGET_SAMPLE_RATE);
-      renderRate = TARGET_SAMPLE_RATE;
+      rendered = await tryRender(targetRate);
+      renderRate = targetRate;
     } catch {
       renderRate = Math.min(24000, audioBuffer.sampleRate);
       rendered = await tryRender(renderRate);
@@ -1076,10 +1125,10 @@ export class AudioStudio {
       const a = Math.abs(ch0[i]);
       if (a > peakVal) peakVal = a;
     }
-    const boost = this.el.chkBoost && this.el.chkBoost.checked ? 1.8 : 1.25;
+    const boost = this.el.chkBoost && this.el.chkBoost.checked ? 1.35 : 1.0;
     const normGain = (1.0 / peakVal) * boost;
 
-    return floatToUint8Pcm(ch0, renderRate, normGain);
+    return floatToInt16Pcm(ch0, renderRate, targetRate, normGain);
   }
 
   async playMusic() {
@@ -1130,18 +1179,20 @@ export class AudioStudio {
       return;
     }
 
-    const end = Math.min(this._musicOffset + CHUNK_SIZE, this._musicPcm.length);
-    let chunk;
-    if (end - this._musicOffset === CHUNK_SIZE) {
-      chunk = this._musicPcm.subarray(this._musicOffset, end);
+    const chunkSamples = this._getActiveChunkSamples();
+    const end = Math.min(this._musicOffset + chunkSamples, this._musicPcm.length);
+    let slice;
+    if (end - this._musicOffset === chunkSamples) {
+      slice = this._musicPcm.subarray(this._musicOffset, end);
     } else {
-      chunk = new Uint8Array(CHUNK_SIZE).fill(128);
-      chunk.set(this._musicPcm.subarray(this._musicOffset, end), 0);
+      slice = new Int16Array(chunkSamples);
+      slice.set(this._musicPcm.subarray(this._musicOffset, end), 0);
     }
 
+    const wire = packPcmWireFrame(slice, this._audioBackend === 'i2s');
     this._musicOffset = end;
-    this._musicLastChunk = chunk;
-    this._sendPcmChunk(chunk);
+    this._musicLastChunk = wire;
+    this._sendPcmChunk(wire);
     this._updateMusicUi();
   }
 
@@ -1175,7 +1226,8 @@ export class AudioStudio {
   }
 
   _updateMusicUi() {
-    const curS = this._musicOffset / TARGET_SAMPLE_RATE;
+    const sr = this._getActiveSampleRate();
+    const curS = this._musicOffset / sr;
     const durS = this._musicDurationS || 0;
     const pct = durS > 0 ? clamp((curS / durS) * 100, 0, 100) : 0;
 

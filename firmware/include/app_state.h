@@ -124,12 +124,13 @@ struct SdState {
 };
 
 struct AudioState {
+  char backend[8] = AUDIO_DEFAULT_BACKEND; // "i2s" (ES7148+PAM8403) or "pwm" (HW-508)
   int8_t pin = AUDIO_DEFAULT_PIN;
   int8_t diff_pin = AUDIO_DEFAULT_DIFF_PIN;
   bool differential = AUDIO_DEFAULT_DIFFERENTIAL;
   char mode[16] = "idle"; // "idle", "tone", "siren", "melody", "pcm"
   uint8_t volume = AUDIO_DEFAULT_VOLUME; // 0..100
-  uint8_t boost = AUDIO_DEFAULT_BOOST;   // 1..4
+  uint8_t boost = AUDIO_DEFAULT_BOOST;   // 0..1
   uint16_t sample_rate = AUDIO_DEFAULT_SAMPLE_RATE;
   uint8_t buffer_pct = 0; // 0..100
   uint32_t freq_hz = 0;

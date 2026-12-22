@@ -477,10 +477,12 @@ static esp_err_t sendJsonError(httpd_req_t* req, const char* status, const Strin
 }
 
 static String buildAudioStateJson(const AudioState& a, int liveBufferPct) {
-  char buf[256];
+  char buf[320];
   snprintf(buf, sizeof(buf),
-           "{\"pin\":%d,\"diff_pin\":%d,\"differential\":%s,\"mode\":\"%s\","
-           "\"volume\":%u,\"boost\":%s,\"sample_rate\":%u,\"buffer_pct\":%d,\"freq_hz\":%lu}",
+           "{\"backend\":\"%s\",\"pin\":%d,\"diff_pin\":%d,\"differential\":%s,\"mode\":\"%s\","
+           "\"volume\":%u,\"boost\":%s,\"sample_rate\":%u,\"buffer_pct\":%d,\"freq_hz\":%lu,"
+           "\"i2s_pins\":{\"mclk\":%d,\"bclk\":%d,\"dout\":%d,\"ws\":%d}}",
+           a.backend,
            static_cast<int>(a.pin),
            static_cast<int>(a.diff_pin),
            a.differential ? "true" : "false",
@@ -489,7 +491,11 @@ static String buildAudioStateJson(const AudioState& a, int liveBufferPct) {
            (a.boost != 0) ? "true" : "false",
            static_cast<unsigned>(a.sample_rate),
            liveBufferPct,
-           static_cast<unsigned long>(a.freq_hz));
+           static_cast<unsigned long>(a.freq_hz),
+           AUDIO_I2S_MCLK_PIN,
+           AUDIO_I2S_BCLK_PIN,
+           AUDIO_I2S_DOUT_PIN,
+           AUDIO_I2S_WS_PIN);
   return String(buf);
 }
 
@@ -1285,6 +1291,7 @@ static esp_err_t handleAudioConfig(httpd_req_t* req) {
   int volume = cur.volume;
   bool boost = (cur.boost != 0);
   int sampleRate = cur.sample_rate;
+  String backendStr = String(cur.backend);
 
   jsonGetInt(body, "pin", pin);
   jsonGetInt(body, "diff_pin", diffPin);
@@ -1292,8 +1299,9 @@ static esp_err_t handleAudioConfig(httpd_req_t* req) {
   jsonGetInt(body, "volume", volume);
   jsonGetBool(body, "boost", boost);
   jsonGetInt(body, "sample_rate", sampleRate);
+  jsonGetString(body, "backend", backendStr);
 
-  if (!audioConfigure(pin, diffPin, differential, volume, boost, sampleRate)) {
+  if (!audioConfigure(pin, diffPin, differential, volume, boost, sampleRate, backendStr.c_str())) {
     return sendJsonError(req, HTTPD_400, "Invalid audio configuration or disallowed GPIO pin");
   }
 

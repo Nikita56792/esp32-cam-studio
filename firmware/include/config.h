@@ -112,17 +112,24 @@
 #define STATUS_LED_ACTIVE_LOW true
 
 // ============================================================================
-// HW-508 Audio / Buzzer Output (Free GPIOs in 1-Bit SD_MMC Mode)
+// Audio Engine: Freenove ES7148 + PAM8403 (I2S_NUM_1 Hi-Fi 16-bit) & HW-508 PWM
 // ============================================================================
+#define AUDIO_DEFAULT_BACKEND "i2s"
+#define AUDIO_I2S_MCLK_PIN 1   // U0T -> Freenove SCK (MCLK)
+#define AUDIO_I2S_BCLK_PIN 13  // GPIO 13 -> Freenove BCK
+#define AUDIO_I2S_DOUT_PIN 12  // GPIO 12 -> Freenove DIN
+#define AUDIO_I2S_WS_PIN 3     // U0R -> Freenove LCK (WS)
+#define AUDIO_I2S_SAMPLE_RATE 16000
+
 #define AUDIO_DEFAULT_PIN 13
 #define AUDIO_DEFAULT_DIFF_PIN 12
 #define AUDIO_DEFAULT_DIFFERENTIAL false
 
 #define AUDIO_DEFAULT_VOLUME 80
 #define AUDIO_DEFAULT_BOOST 1
-#define AUDIO_DEFAULT_SAMPLE_RATE 8000
+#define AUDIO_DEFAULT_SAMPLE_RATE 16000
 #define AUDIO_MIN_SAMPLE_RATE 4000
-#define AUDIO_MAX_SAMPLE_RATE 16000
+#define AUDIO_MAX_SAMPLE_RATE 22050
 #define AUDIO_PWM_CARRIER_FREQ 62500
 #define AUDIO_PWM_RESOLUTION 8
 #define AUDIO_RINGBUF_SIZE 32768

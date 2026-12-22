@@ -41,14 +41,15 @@ void audioStartTask();
 // Non-blocking periodic engine tick (called by audio task every ~10 ms).
 void audioTick();
 
-// Validate, apply, and persist HW-508 audio configuration to NVS Preferences.
-// Pass negative values for pin/diffPin/volume or <=0 for sampleRate to keep current.
+// Validate, apply, and persist audio configuration (I2S ES7148 or PWM HW-508) to NVS.
+// Pass negative values for pin/diffPin/volume, <=0 for sampleRate, or nullptr for backend to keep current.
 bool audioConfigure(int pin,
                     int diffPin,
                     bool differential,
                     int volume,
                     bool boost,
-                    int sampleRate = AUDIO_DEFAULT_SAMPLE_RATE);
+                    int sampleRate = AUDIO_DEFAULT_SAMPLE_RATE,
+                    const char* backend = nullptr);
 
 // Play a resonant square-wave tone (100..10000 Hz, default 2700 Hz sweet-spot).
 // durationMs: >0 auto-stops after durationMs; 0 plays continuously until audioStop().

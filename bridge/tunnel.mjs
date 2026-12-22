@@ -121,10 +121,11 @@ export class TunnelManager extends EventEmitter {
       if (msg.length >= 13 && msg[0] === 0x45 && msg[1] === 0x33 && msg[2] === 0x56 && msg[3] === 0x46) {
         const tag = msg.readUInt16BE(10);
         if (tag !== 0x9a4e) return;
-        const authedAt = this._udpAuthedPeers.get(peerKey);
-        if (!authedAt || Date.now() - authedAt > 60000) return;
-
         const now = Date.now();
+        const authedAt = this._udpAuthedPeers.get(peerKey);
+        if (!authedAt && !this.isEspConnected()) return;
+        this._udpAuthedPeers.set(peerKey, now);
+
         const frameId = msg.readUInt32BE(4);
         const chunkIdx = msg[8];
         const totalChunks = msg[9];
@@ -229,9 +230,9 @@ export class TunnelManager extends EventEmitter {
     };
   }
 
-  setStreamWanted(wanted) {
+  setStreamWanted(wanted, forceSend = false) {
     const next = Boolean(wanted);
-    if (this._streamWanted === next && !next) return;
+    if (!forceSend && this._streamWanted === next && !next) return;
     this._streamWanted = next;
     if (this._espWs && this._espWs.isOpen) {
       this._espWs.sendJson({ t: 'stream', on: next });

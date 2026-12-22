@@ -756,6 +756,15 @@ class MjpegStreamHub {
   _watchdogTick() {
     if (this.subscriberCount === 0) return;
     const now = Date.now();
+    // Self-heal tunnel stream: if viewers are connected but no frame arrived for >2.5s, re-request stream!
+    if (this.isTunnelActive && this.isTunnelActive()) {
+      const refTime = Math.max(this.lastFrameAt, this.upstreamStartedAt);
+      if (now - refTime > 2500) {
+        this.upstreamStartedAt = now;
+        this.setTunnelStreamWanted?.(true, true);
+      }
+      return;
+    }
     if (this.upstreamReq) {
       const refTime = Math.max(this.lastFrameAt, this.upstreamStartedAt);
       if (now - refTime > STREAM_STALL_TIMEOUT_MS) {
@@ -973,7 +982,8 @@ streamHub = new MjpegStreamHub({
   },
 });
 streamHub.isTunnelActive = () => !isDirectLanConnected() && tunnel.isEspConnected();
-streamHub.setTunnelStreamWanted = (wanted) => tunnel.setStreamWanted(wanted);
+streamHub.setTunnelStreamWanted = (wanted, forceSend = false) =>
+  tunnel.setStreamWanted(wanted, forceSend);
 
 tunnel.on('frame', (jpeg) => {
   streamHub.upstreamConnected = true;
@@ -1340,12 +1350,37 @@ async function handleLocalFinderRoutes(req, res, url) {
 
   if (method === 'POST' && pathname === '/local/sync-from-sd') {
     const body = await readJsonBody(req);
-    const espIp = getEspIp();
+    const sdPath = String(body.sd_path || '');
+    const localFolder = String(body.local_folder || '/');
+    if (!isDirectLanConnected() && tunnel.isEspConnected()) {
+      const dl = await tunnel.proxyHttp(
+        'GET',
+        `/api/sd/download?path=${encodeURIComponent(sdPath)}`,
+        '',
+        { timeoutMs: 60000 }
+      );
+      if (dl.statusCode !== 200 || !dl.body) {
+        sendJson(res, 502, { ok: false, error: `SD download via tunnel failed (HTTP ${dl.statusCode})` });
+        return true;
+      }
+      const baseName = path.basename(sdPath) || `sd_${Date.now()}.bin`;
+      const relTarget = path.posix.join('/', localFolder, baseName);
+      const absTarget = path.resolve(RECORDINGS_DIR, relTarget.replace(/^\/+/, ''));
+      if (!absTarget.startsWith(RECORDINGS_DIR)) {
+        sendJson(res, 400, { ok: false, error: 'Invalid target folder' });
+        return true;
+      }
+      fs.mkdirSync(path.dirname(absTarget), { recursive: true });
+      fs.writeFileSync(absTarget, dl.body);
+      sendJson(res, 200, { ok: true, path: relTarget, name: baseName, size: dl.body.length });
+      return true;
+    }
+    const espIp = discovery.getState().ip;
     if (!espIp) {
       sendJson(res, 503, { ok: false, error: 'ESP32-CAM not connected' });
       return true;
     }
-    const result = await finder.syncFromSd(espIp, body.sd_path, body.local_folder || '/');
+    const result = await finder.syncFromSd(espIp, sdPath, localFolder);
     sendJson(res, 200, result);
     return true;
   }
