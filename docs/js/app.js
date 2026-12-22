@@ -146,6 +146,7 @@ class StudioApp {
     this._initFullscreen();
     this._initModules();
     this._initTopbarActions();
+    this._initStatusLedControls();
     this._initDiagnosticsPanel();
     this._initKeyboardShortcuts();
 
@@ -178,6 +179,8 @@ class StudioApp {
       wifiIpPill: $('wifiIpPill'),
       btnReconnect: $('btnReconnect'),
       btnOpenDiag: $('btnOpenDiag'),
+      statusLedModes: $('statusLedModes'),
+      statusLedStateText: $('statusLedStateText'),
 
       // Stage & Stream
       videoStage: $('videoStage'),
@@ -425,8 +428,49 @@ class StudioApp {
       console.warn('[App] audio sync error:', err);
     }
 
+    if (status.system?.status_led_mode) {
+      this._syncStatusLedUI(status.system.status_led_mode, status.system.status_led_on);
+    }
+
     // Refresh Network & Diagnostics cards
     this._renderDiagnostics();
+  }
+
+  _initStatusLedControls() {
+    const wrap = this.el.statusLedModes;
+    if (!wrap) return;
+    wrap.addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('[data-led-mode]');
+      if (!btn) return;
+      const mode = btn.dataset.ledMode;
+      this._syncStatusLedUI(mode);
+      try {
+        const res = await this.transport.espJson('/api/led', {
+          method: 'POST',
+          body: { mode },
+          timeoutMs: 4000,
+        });
+        this._syncStatusLedUI(res.status_led_mode || mode, res.status_led_on);
+        const labels = { auto: 'Авто', on: 'Вкл', off: 'Выкл', blink: 'Мигание' };
+        showToast(`Светодиод платы (GPIO 33): ${labels[mode] || mode}`, 'success');
+      } catch (err) {
+        showToast(`Ошибка управления светодиодом: ${err.message}`, 'error');
+      }
+    });
+  }
+
+  _syncStatusLedUI(mode, isOn) {
+    const labels = { auto: 'Авто', on: 'Вкл', off: 'Выкл', blink: 'Мигает' };
+    if (this.el.statusLedModes) {
+      this.el.statusLedModes.querySelectorAll('[data-led-mode]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.ledMode === mode);
+      });
+    }
+    if (this.el.statusLedStateText) {
+      const base = labels[mode] || mode;
+      this.el.statusLedStateText.textContent =
+        typeof isOn === 'boolean' ? `${base} (${isOn ? 'горит' : 'погашен'})` : base;
+    }
   }
 
   // ---------------------------------------------------------------------------

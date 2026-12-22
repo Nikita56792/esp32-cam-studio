@@ -20,7 +20,7 @@
 // Wi-Fi Station & Rescue AP Configuration
 // ============================================================================
 #define WIFI_SSID "School"
-#define WIFI_PASS "Welcome 5%"
+#define WIFI_PASS "Welcome687"
 
 #define RESCUE_AP_SSID "ESP32CAM-7F9D5C-RESCUE"
 #define RESCUE_AP_PASS "cam7f9d5c"
@@ -37,6 +37,10 @@
 #define HTTP_STREAM_PORT 81
 #define UDP_BEACON_PORT 4210
 #define UDP_BEACON_INTERVAL_MS 2000UL
+
+// Public GitHub Gist ID for automatic AP-Isolation bypass rendezvous (no secrets stored!)
+#define RENDEZVOUS_GIST_ID "8df27e7b80d28db234fd9dbb0ad0c1f6"
+#define TUNNEL_WS_PATH "/ws/esp-uplink"
 
 #define STREAM_HTTP_PATH "/stream"
 #define JPG_HTTP_PATH "/jpg"

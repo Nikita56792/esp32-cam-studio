@@ -9,6 +9,7 @@ import { DiscoveryManager } from './discovery.mjs';
 import { LocalRecorder } from './recorder.mjs';
 import { LocalFinder } from './finder.mjs';
 import { AudioRelay } from './audio_relay.mjs';
+import { TunnelManager } from './tunnel.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -515,6 +516,17 @@ class MjpegStreamHub {
   ensureUpstream() {
     if (this.subscriberCount === 0) return;
 
+    // If ESP32 is connected via WSS Reverse-Tunnel (bypasses School AP Isolation!),
+    // request live JPEG frames directly over the tunnel instead of direct LAN port 81.
+    if (this.isTunnelActive && this.isTunnelActive()) {
+      this._clearReconnectTimer();
+      this._destroyUpstream();
+      this.upstreamConnected = true;
+      this.upstreamIp = 'wss-tunnel';
+      this.setTunnelStreamWanted?.(true);
+      return;
+    }
+
     const espIp = this.getEspIp();
     if (!espIp) {
       this._scheduleReconnect(1000);
@@ -728,6 +740,7 @@ class MjpegStreamHub {
       if (this.subscriberCount === 0) {
         this._clearReconnectTimer();
         this._destroyUpstream();
+        this.setTunnelStreamWanted?.(false);
       }
     }, 1500);
     this.idleCloseTimer.unref?.();
@@ -818,31 +831,74 @@ const audioRelay = new AudioRelay({
 
 const finder = new LocalFinder(RECORDINGS_DIR);
 
+const tunnel = new TunnelManager({
+  bridgePort: BRIDGE_PORT,
+  deviceId: DEVICE_ID,
+  targetMac: TARGET_MAC,
+  pairToken: PAIR_TOKEN,
+});
+
+function isDirectLanConnected() {
+  const s = discovery.getState();
+  return Boolean(s.connected && s.ip);
+}
+
 function getEspState() {
   const s = discovery.getState();
+  if (s.connected && s.ip) {
+    return {
+      ...s,
+      connected: true,
+      ip: s.ip,
+      mac: s.mac || TARGET_MAC,
+      device_id: s.device_id || DEVICE_ID,
+      method: s.method || 'lan',
+      last_seen_ms: s.last_seen_ms ?? null,
+      rssi: s.rssi ?? null,
+      tunnel_url: tunnel.tunnelUrl,
+    };
+  }
+  if (tunnel.isEspConnected()) {
+    return {
+      ...s,
+      ...tunnel.getEspState(),
+      mac_ip: getMacIp(),
+    };
+  }
   return {
     ...s,
-    connected: Boolean(s.connected && s.ip),
+    connected: false,
     ip: s.ip || null,
     mac: s.mac || TARGET_MAC,
     device_id: s.device_id || DEVICE_ID,
     method: s.method || null,
     last_seen_ms: s.last_seen_ms ?? null,
     rssi: s.rssi ?? null,
+    tunnel_url: tunnel.tunnelUrl,
   };
 }
 
 function getEspIp() {
-  return discovery.getState().ip || null;
+  return discovery.getState().ip || (tunnel.isEspConnected() ? tunnel.espInfo.ip : null);
 }
 
 function getMacIp() {
   return discovery.getMacIp?.() || getFallbackMacIp();
 }
 
-function fetchSnapshotFromEsp(timeoutMs = 8000) {
+async function fetchSnapshotFromEsp(timeoutMs = 8000) {
+  if (!isDirectLanConnected() && tunnel.isEspConnected()) {
+    const resp = await tunnel.proxyHttp('GET', '/api/snapshot', '', { timeoutMs });
+    if (resp.statusCode !== 200 || !resp.body || resp.body.length < 4) {
+      throw Object.assign(new Error(`ESP32 tunnel snapshot failed (HTTP ${resp.statusCode})`), {
+        statusCode: 502,
+      });
+    }
+    streamHub.cacheExternalFrame(resp.body);
+    return resp.body;
+  }
   return new Promise((resolve, reject) => {
-    const espIp = getEspIp();
+    const espIp = discovery.getState().ip;
     if (!espIp) {
       reject(Object.assign(new Error('ESP32-CAM not connected'), { statusCode: 503 }));
       return;
@@ -911,10 +967,25 @@ const recorder = new LocalRecorder(
 );
 
 streamHub = new MjpegStreamHub({
-  getEspIp,
+  getEspIp: () => discovery.getState().ip || null,
   onFrameCallback: (jpeg) => {
     recorder.onFrame(jpeg);
   },
+});
+streamHub.isTunnelActive = () => !isDirectLanConnected() && tunnel.isEspConnected();
+streamHub.setTunnelStreamWanted = (wanted) => tunnel.setStreamWanted(wanted);
+
+tunnel.on('frame', (jpeg) => {
+  streamHub.upstreamConnected = true;
+  streamHub.upstreamIp = 'wss-tunnel';
+  streamHub._dispatchFrame(jpeg);
+});
+
+tunnel.on('status', () => {
+  if (tunnel.isEspConnected() && streamHub.subscriberCount > 0 && !isDirectLanConnected()) {
+    tunnel.setStreamWanted(true);
+  }
+  broadcastEventsSnapshot();
 });
 
 function syncEspTarget(ip) {
@@ -940,7 +1011,24 @@ recorder.on('status', () => {
 // ============================================================================
 function pollEspTelemetry() {
   if (telemetryFetchInFlight) return;
-  const espIp = getEspIp();
+  if (!isDirectLanConnected() && tunnel.isEspConnected()) {
+    telemetryFetchInFlight = true;
+    tunnel
+      .proxyHttp('GET', '/api/status', '', { timeoutMs: 4000 })
+      .then((resp) => {
+        if (resp.statusCode === 200 && resp.body) {
+          try {
+            lastEspTelemetry = JSON.parse(resp.body.toString('utf8'));
+          } catch {}
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        telemetryFetchInFlight = false;
+      });
+    return;
+  }
+  const espIp = discovery.getState().ip;
   if (!espIp) {
     lastEspTelemetry = null;
     return;
@@ -1037,8 +1125,38 @@ eventsInterval.unref?.();
 // ============================================================================
 // Transparent Reverse Proxy: ALL /esp/* -> http://<esp-ip>:80/*
 // ============================================================================
-function proxyToEsp(req, res, targetPathAndQuery) {
-  const espIp = getEspIp();
+async function proxyToEsp(req, res, targetPathAndQuery) {
+  const targetPath = targetPathAndQuery.startsWith('/') ? targetPathAndQuery : `/${targetPathAndQuery}`;
+  const isLongOp =
+    targetPath.startsWith('/api/sd/format') ||
+    targetPath.startsWith('/api/sd/download') ||
+    targetPath.startsWith('/api/record/');
+  const timeoutMs = isLongOp ? 60_000 : 20_000;
+
+  if (!isDirectLanConnected() && tunnel.isEspConnected()) {
+    try {
+      const rawBody = req.method === 'GET' || req.method === 'HEAD'
+        ? Buffer.alloc(0)
+        : await readRawBody(req, 512 * 1024);
+      await tunnel.proxyHttp(req.method, targetPath, rawBody.toString('utf8'), {
+        timeoutMs,
+        res,
+        corsHeaders: CORS_HEADERS,
+      });
+    } catch (err) {
+      if (!res.headersSent) {
+        sendJson(res, Number(err?.statusCode) || 502, {
+          ok: false,
+          error: err?.message || 'ESP32 tunnel proxy error',
+        });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
+    return;
+  }
+
+  const espIp = discovery.getState().ip;
   if (!espIp) {
     sendJson(res, 503, {
       ok: false,
@@ -1047,13 +1165,6 @@ function proxyToEsp(req, res, targetPathAndQuery) {
     });
     return;
   }
-
-  const targetPath = targetPathAndQuery.startsWith('/') ? targetPathAndQuery : `/${targetPathAndQuery}`;
-  const isLongOp =
-    targetPath.startsWith('/api/sd/format') ||
-    targetPath.startsWith('/api/sd/download') ||
-    targetPath.startsWith('/api/record/');
-  const timeoutMs = isLongOp ? 60_000 : 20_000;
 
   const outHeaders = {};
   for (const [k, v] of Object.entries(req.headers)) {
@@ -1402,6 +1513,14 @@ server.on('upgrade', (req, socket, head) => {
     return;
   }
 
+  if (pathname === '/ws/esp-uplink') {
+    const fullUrl = new URL(req.url || '/', `http://${BRIDGE_HOST}:${BRIDGE_PORT}`);
+    const ws = upgradeWebSocket(req, socket, head);
+    if (!ws) return;
+    tunnel.attachEspWebSocket(ws, fullUrl);
+    return;
+  }
+
   if (pathname === '/ws/audio') {
     const ws = upgradeWebSocket(req, socket, head);
     if (!ws) return;
@@ -1409,14 +1528,19 @@ server.on('upgrade', (req, socket, head) => {
 
     ws.onMessage = ({ opcode, data }) => {
       if (opcode === 0x02) {
-        // Binary uint8 PCM chunk -> AudioRelay
-        audioRelay.pushPcm(data).catch((err) => {
-          console.warn('[WS /ws/audio] pushPcm error:', err?.message || err);
-        });
+        // Binary uint8 PCM chunk -> WSS Tunnel or direct LAN AudioRelay
+        if (!isDirectLanConnected() && tunnel.isEspConnected()) {
+          tunnel.pushAudioPcm(data);
+        } else {
+          audioRelay.pushPcm(data).catch((err) => {
+            console.warn('[WS /ws/audio] pushPcm error:', err?.message || err);
+          });
+        }
       } else if (opcode === 0x01) {
         const text = data.toString('utf8').trim();
         if (text.toUpperCase() === 'STOP') {
-          audioRelay.stop().catch(() => {});
+          if (!isDirectLanConnected() && tunnel.isEspConnected()) tunnel.stopAudio();
+          else audioRelay.stop().catch(() => {});
           return;
         }
         if (text.startsWith('{')) {
@@ -1424,7 +1548,8 @@ server.on('upgrade', (req, socket, head) => {
             const msg = JSON.parse(text);
             const cmd = String(msg.cmd || msg.type || msg.action || '').toUpperCase();
             if (cmd === 'STOP') {
-              audioRelay.stop().catch(() => {});
+              if (!isDirectLanConnected() && tunnel.isEspConnected()) tunnel.stopAudio();
+              else audioRelay.stop().catch(() => {});
             } else if (cmd === 'PING') {
               ws.sendJson({ type: 'pong', ts: Date.now() });
             }
@@ -1438,7 +1563,8 @@ server.on('upgrade', (req, socket, head) => {
     ws.onClose = () => {
       audioClients.delete(ws);
       if (audioClients.size === 0) {
-        audioRelay.stop().catch(() => {});
+        if (!isDirectLanConnected() && tunnel.isEspConnected()) tunnel.stopAudio();
+        else audioRelay.stop().catch(() => {});
       }
     };
     return;
@@ -1495,6 +1621,7 @@ server.listen(BRIDGE_PORT, BRIDGE_HOST, () => {
   console.log(`[ESP32-CAM Bridge] Recordings dir: ${RECORDINGS_DIR}`);
 
   discovery.start();
+  tunnel.start();
   syncEspTarget(getEspIp());
 });
 
@@ -1525,6 +1652,12 @@ async function shutdown(signal) {
 
   try {
     await recorder.shutdown();
+  } catch {
+    // ignore
+  }
+
+  try {
+    tunnel.stop();
   } catch {
     // ignore
   }

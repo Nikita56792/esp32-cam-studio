@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 #include <esp_task_wdt.h>
 #include <esp_timer.h>
 #include <math.h>
@@ -12,6 +13,7 @@
 #include "camera_manager.h"
 #include "config.h"
 #include "sd_manager.h"
+#include "tunnel_client.h"
 #include "web_server.h"
 #include "wifi_manager.h"
 
@@ -55,20 +57,48 @@ void setStatusLed(bool on) {
   s_ledState = on;
   const uint8_t level = STATUS_LED_ACTIVE_LOW ? (on ? LOW : HIGH) : (on ? HIGH : LOW);
   digitalWrite(STATUS_LED_PIN, level);
+  if (STATE_LOCK_MS(5)) {
+    g_state.system.status_led_on = on;
+    STATE_UNLOCK();
+  }
+}
+
+void loadStatusLedModeFromNvs() {
+  Preferences prefs;
+  if (prefs.begin(NVS_NAMESPACE, true)) {
+    String mode = prefs.getString("led_mode", "auto");
+    prefs.end();
+    mode.trim();
+    mode.toLowerCase();
+    if (mode == "auto" || mode == "on" || mode == "off" || mode == "blink") {
+      WITH_STATE_LOCK({
+        snprintf(g_state.system.status_led_mode, sizeof(g_state.system.status_led_mode),
+                 "%s", mode.c_str());
+      });
+    }
+  }
 }
 
 void updateStatusLed(uint32_t nowMs) {
   bool wifiConnected = false;
   bool isRecording = false;
+  char ledMode[12] = "auto";
 
   if (STATE_LOCK_MS(10)) {
     wifiConnected = g_state.wifi.connected;
     isRecording = g_state.sd.recording || g_state.sd.timelapse_active;
+    snprintf(ledMode, sizeof(ledMode), "%s", g_state.system.status_led_mode);
     STATE_UNLOCK();
   }
 
   bool desiredOn = false;
-  if (isRecording) {
+  if (strcmp(ledMode, "on") == 0) {
+    desiredOn = true;
+  } else if (strcmp(ledMode, "off") == 0) {
+    desiredOn = false;
+  } else if (strcmp(ledMode, "blink") == 0) {
+    desiredOn = ((nowMs % 500UL) < 250UL);
+  } else if (isRecording) {
     // Double-blink pattern while recording video or timelapse (1000 ms cycle)
     const uint32_t phase = nowMs % 1000UL;
     desiredOn = (phase < 90UL) || (phase >= 190UL && phase < 280UL);
@@ -262,6 +292,30 @@ void pollSerialCommands() {
 
 }  // namespace
 
+bool systemSetStatusLedMode(const char* mode) {
+  if (mode == nullptr) return false;
+  String m(mode);
+  m.trim();
+  m.toLowerCase();
+  if (m != "auto" && m != "on" && m != "off" && m != "blink") {
+    return false;
+  }
+
+  WITH_STATE_LOCK({
+    snprintf(g_state.system.status_led_mode, sizeof(g_state.system.status_led_mode),
+             "%s", m.c_str());
+  });
+
+  Preferences prefs;
+  if (prefs.begin(NVS_NAMESPACE, false)) {
+    prefs.putString("led_mode", m);
+    prefs.end();
+  }
+
+  updateStatusLed(millis());
+  return true;
+}
+
 // ============================================================================
 // Arduino Entry Points
 // ============================================================================
@@ -298,6 +352,7 @@ void setup() {
     snprintf(g_state.mac, sizeof(g_state.mac), "%s", TARGET_MAC);
     g_state.system.reboot_requested = false;
   });
+  loadStatusLedModeFromNvs();
 
   // 5. Configure ESP-IDF 5.x Task Watchdog (25s timeout)
   initWatchdog();
@@ -342,6 +397,8 @@ void setup() {
   //    Step 5: Dual HTTP/WS Servers (Port 80 API/UI + Port 81 MJPEG/Audio WS)
   Serial.println("[Main] [5/5] Starting Web Servers (Ports 80 & 81)...");
   webServerInit();
+  tunnelClientInit();
+  tunnelClientStartTask();
   feedWatchdog();
 
   // Populate initial system telemetry & emit immediate boot serial beacon

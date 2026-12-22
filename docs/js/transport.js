@@ -667,6 +667,35 @@ export class EspTransport extends EventTarget {
       }
 
       // -----------------------------------------------------------------------
+      // PRIORITY 1.5: Auto-discovered Public Cloudflare Tunnel via Rendezvous Gist
+      // Allows opening GitHub Pages from ANY phone/laptop even without local Mac Bridge!
+      // -----------------------------------------------------------------------
+      try {
+        const gistRes = await fetch(
+          'https://api.github.com/gists/8df27e7b80d28db234fd9dbb0ad0c1f6',
+          { cache: 'no-store' }
+        );
+        if (gistRes.ok) {
+          const gistData = await gistRes.json();
+          const rawContent = gistData?.files?.['esp32cam_rendezvous.json']?.content;
+          if (rawContent) {
+            const parsed = JSON.parse(rawContent);
+            const tunnelUrl = normalizeHttpUrl(parsed?.tunnel);
+            if (tunnelUrl && !bridgeCandidates.includes(tunnelUrl)) {
+              const health = await this._probeBridge(tunnelUrl, 3500);
+              if (runId !== this._probeRunId) return;
+              if (health) {
+                this._enterBridgeMode(tunnelUrl, health);
+                return;
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore rendezvous lookup errors and continue to direct LAN probes
+      }
+
+      // -----------------------------------------------------------------------
       // PRIORITY 2: URL query ?esp=... or saved localStorage custom direct URL
       // -----------------------------------------------------------------------
       const directPriority2 = [];

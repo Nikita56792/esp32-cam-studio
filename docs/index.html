@@ -288,6 +288,19 @@
                   <input id="rngFlash" type="range" min="0" max="255" step="1" value="0">
                 </div>
 
+                <div class="field">
+                  <div class="slider-head">
+                    <label>Светодиод платы (GPIO 33)</label>
+                    <span id="statusLedStateText" class="slider-val">Авто</span>
+                  </div>
+                  <div id="statusLedModes" class="segmented" style="margin-top:6px;">
+                    <button type="button" class="seg-btn active" data-led-mode="auto">Авто</button>
+                    <button type="button" class="seg-btn" data-led-mode="on">Вкл</button>
+                    <button type="button" class="seg-btn" data-led-mode="off">Выкл</button>
+                    <button type="button" class="seg-btn" data-led-mode="blink">Мигать</button>
+                  </div>
+                </div>
+
                 <div class="slider-row">
                   <div class="slider-head">
                     <label for="rngBrightness">Яркость</label>

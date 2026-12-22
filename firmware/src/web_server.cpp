@@ -725,6 +725,10 @@ static esp_err_t handleStatus(httpd_req_t* req) {
   json += String(snap.system.cpu_mhz);
   json += ",\"temp_c\":";
   json += tempStr;
+  json += ",\"status_led_mode\":\"";
+  json += jsonEscapeStr(snap.system.status_led_mode);
+  json += "\",\"status_led_on\":";
+  json += snap.system.status_led_on ? "true" : "false";
   json += "}";
 
   json += ",\"camera\":";
@@ -1681,6 +1685,46 @@ static bool registerUri(httpd_handle_t server,
   return true;
 }
 
+static esp_err_t handleLedControl(httpd_req_t* req) {
+  String body;
+  if (!readRequestBody(req, body)) {
+    return sendJsonError(req, HTTPD_400, "Failed to read request body");
+  }
+
+  String mode;
+  if (jsonGetString(body, "mode", mode) || jsonGetString(body, "status_led_mode", mode)) {
+    if (!systemSetStatusLedMode(mode.c_str())) {
+      return sendJsonError(req, HTTPD_400, "Invalid LED mode (use auto, on, off, blink)");
+    }
+  }
+
+  bool ledBool = false;
+  if (jsonGetBool(body, "on", ledBool) || jsonGetBool(body, "status_led_on", ledBool)) {
+    systemSetStatusLedMode(ledBool ? "on" : "off");
+  }
+
+  int flashDuty = -1;
+  if (jsonGetInt(body, "flash_duty", flashDuty)) {
+    if (flashDuty < 0) flashDuty = 0;
+    if (flashDuty > 255) flashDuty = 255;
+    cameraSetFlash(static_cast<uint8_t>(flashDuty));
+  }
+
+  AppState snap;
+  WITH_STATE_LOCK({ snap = g_state; });
+
+  String json;
+  json.reserve(192);
+  json += "{\"ok\":true,\"status_led_mode\":\"";
+  json += jsonEscapeStr(snap.system.status_led_mode);
+  json += "\",\"status_led_on\":";
+  json += snap.system.status_led_on ? "true" : "false";
+  json += ",\"flash_duty\":";
+  json += String(static_cast<unsigned>(snap.camera.flash_duty));
+  json += "}";
+  return sendJsonResponse(req, HTTPD_200, json);
+}
+
 static bool startApiServer() {
   if (s_apiServer != nullptr) return true;
 
@@ -1748,7 +1792,8 @@ static bool startApiServer() {
   ok &= registerUri(s_apiServer, "/api/audio/pcm", HTTP_POST, handleAudioPcmHttp);
   ok &= registerUri(s_apiServer, "/api/audio/stop", HTTP_POST, handleAudioStop);
 
-  // System control
+  // System control & built-in LEDs (GPIO 33 + GPIO 4)
+  ok &= registerUri(s_apiServer, "/api/led", HTTP_POST, handleLedControl);
   ok &= registerUri(s_apiServer, "/api/system/reboot", HTTP_POST, handleSystemReboot);
 
   if (!ok) {

@@ -144,6 +144,8 @@ struct SystemState {
   uint32_t cpu_mhz = 240;
   float temp_c = 0.0f;
   bool reboot_requested = false;
+  char status_led_mode[12] = "auto"; // "auto", "on", "off", "blink"
+  bool status_led_on = false;
 };
 
 struct AppState {
@@ -161,6 +163,9 @@ struct AppState {
 // ============================================================================
 extern AppState g_state;
 extern SemaphoreHandle_t g_stateMutex;
+
+// Built-in Status LED (GPIO 33) control implemented in main.cpp
+bool systemSetStatusLedMode(const char* mode);
 
 inline bool appStateInitMutex() {
   if (g_stateMutex == nullptr) {
