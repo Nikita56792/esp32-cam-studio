@@ -27,6 +27,7 @@ const PIP_FRAME_INTERVAL_MS = 1000 / 15;
 const MAX_DIAG_LOGS = 200;
 const TAB_STORAGE_KEY = 'esp32cam_studio_active_tab';
 const PIP_STORAGE_KEY = 'esp32cam_studio_pip_enabled';
+const ROT_STORAGE_KEY = 'esp32cam_studio_rotation';
 const VALID_TABS = ['live', 'record', 'finder', 'audio'];
 const BRIDGE_START_CMD = 'cd /Users/nikitasyzdykov/Desktop/esp && ./bridge/start-bridge.sh';
 
@@ -141,6 +142,12 @@ class StudioApp {
     this._pipLastDrawAt = 0;
     this._pipCtx = null;
 
+    this._rotMode = '0'; // 'auto' | '0' | '90' | '180' | '270'
+    this._rotAngle = 0;
+    this._autoRotCanvas = null;
+    this._autoRotDoneForStream = false;
+    this._stageResizeObs = null;
+
     this.theme = null;
     this.hub = null;
     this.transport = null;
@@ -157,6 +164,7 @@ class StudioApp {
     this._cacheElements();
     this._initThemeAndMultiTab();
     this._initTabs();
+    this._initRotationControls();
     this._initFullscreen();
     this._initPiP();
     this._initModules();
@@ -207,6 +215,10 @@ class StudioApp {
       streamCanvas: $('streamCanvas'),
       hudActualFps: $('hudActualFps'),
       btnStreamReload: $('btnStreamReload'),
+      btnRotateQuick: $('btnRotateQuick'),
+      rotateQuickLabel: $('rotateQuickLabel'),
+      rotationModes: $('rotationModes'),
+      rotationStateText: $('rotationStateText'),
       btnFullscreen: $('btnFullscreen'),
       hudRecBadge: $('hudRecBadge'),
 
@@ -317,6 +329,15 @@ class StudioApp {
     this._onHub('recording-changed', () => {
       this._pollStatusOnce();
       this.finder?.refreshAll?.().catch(() => {});
+    });
+
+    this._onHub('rotation', (payload) => {
+      if (payload && typeof payload === 'object') {
+        this.setRotation(payload.mode ?? String(payload.angle ?? 0), {
+          broadcast: false,
+          angleOverride: Number.isFinite(payload.angle) ? payload.angle : null,
+        });
+      }
     });
 
     if (this.el.btnNewTab) {
@@ -993,8 +1014,12 @@ class StudioApp {
     }
 
     if (source && srcW > 0 && srcH > 0) {
+      const angle = this._rotAngle || 0;
+      const swapped = angle === 90 || angle === 270;
+      const effW = swapped ? srcH : srcW;
+      const effH = swapped ? srcW : srcH;
       const targetW = 320;
-      const targetH = Math.max(120, Math.round((srcH / srcW) * targetW));
+      const targetH = Math.max(120, Math.round((effH / effW) * targetW));
       if (pipCanvas.width !== targetW || pipCanvas.height !== targetH) {
         pipCanvas.width = targetW;
         pipCanvas.height = targetH;
@@ -1004,9 +1029,21 @@ class StudioApp {
       }
       if (this._pipCtx) {
         try {
-          this._pipCtx.drawImage(source, 0, 0, targetW, targetH);
+          this._pipCtx.save();
+          if (angle === 0) {
+            this._pipCtx.drawImage(source, 0, 0, targetW, targetH);
+          } else {
+            this._pipCtx.translate(targetW / 2, targetH / 2);
+            this._pipCtx.rotate((angle * Math.PI) / 180);
+            if (swapped) {
+              this._pipCtx.drawImage(source, -targetH / 2, -targetW / 2, targetH, targetW);
+            } else {
+              this._pipCtx.drawImage(source, -targetW / 2, -targetH / 2, targetW, targetH);
+            }
+          }
+          this._pipCtx.restore();
         } catch {
-          // Ignore transient drawImage errors while stream source switches
+          try { this._pipCtx.restore(); } catch {}
         }
       }
     }
@@ -1017,6 +1054,231 @@ class StudioApp {
       if (fpsText) {
         this.el.pipFps.textContent = fpsText;
       }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Video Rotation (0° / 90° / 180° / 270° + Smart Auto Horizon)
+  // ---------------------------------------------------------------------------
+
+  _initRotationControls() {
+    let saved = '0';
+    try {
+      const raw = localStorage.getItem(ROT_STORAGE_KEY);
+      if (raw && ['auto', '0', '90', '180', '270'].includes(raw)) {
+        saved = raw;
+      }
+    } catch {}
+
+    this.setRotation(saved, { broadcast: false, silent: true });
+
+    if (this.el.btnRotateQuick) {
+      this.el.btnRotateQuick.addEventListener('click', () => {
+        this.rotateStep(90);
+      });
+    }
+
+    if (this.el.rotationModes) {
+      this.el.rotationModes.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-rot]');
+        if (!btn) return;
+        const mode = btn.dataset.rot;
+        if (!mode) return;
+        this.setRotation(mode, { broadcast: true, forceAutoNow: mode === 'auto' });
+      });
+    }
+
+    // Recalculate optimal 90°/270° fit scale whenever stage resizes or frame loads
+    if (typeof ResizeObserver !== 'undefined' && this.el.videoStage) {
+      this._stageResizeObs = new ResizeObserver(() => this._updateRotationScale());
+      this._stageResizeObs.observe(this.el.videoStage);
+    }
+    window.addEventListener('resize', () => this._updateRotationScale());
+    document.addEventListener('fullscreenchange', () => {
+      setTimeout(() => this._updateRotationScale(), 60);
+    });
+    if (this.el.streamImg) {
+      this.el.streamImg.addEventListener('load', () => {
+        this._updateRotationScale();
+        if (this._rotMode === 'auto' && !this._autoRotDoneForStream) {
+          this._runAutoRotation(false);
+        }
+      });
+    }
+    // Periodic check for canvas-mode auto-rotation once first frame arrives
+    setInterval(() => {
+      if (this._rotMode === 'auto' && !this._autoRotDoneForStream) {
+        this._runAutoRotation(false);
+      } else if (this._rotAngle === 90 || this._rotAngle === 270) {
+        this._updateRotationScale();
+      }
+    }, 1200);
+  }
+
+  rotateStep(deltaDeg = 90) {
+    const nextAngle = ((this._rotAngle + deltaDeg) % 360 + 360) % 360;
+    this.setRotation(String(nextAngle), { broadcast: true });
+  }
+
+  setRotation(mode, { broadcast = true, silent = false, forceAutoNow = false, angleOverride = null } = {}) {
+    const valid = ['auto', '0', '90', '180', '270'];
+    const normalized = valid.includes(String(mode)) ? String(mode) : '0';
+    this._rotMode = normalized;
+
+    try {
+      localStorage.setItem(ROT_STORAGE_KEY, normalized);
+    } catch {}
+
+    if (normalized === 'auto') {
+      if (Number.isFinite(angleOverride)) {
+        this._rotAngle = ((angleOverride % 360) + 360) % 360;
+      } else if (forceAutoNow) {
+        this._autoRotDoneForStream = false;
+        this._runAutoRotation(!silent);
+      } else {
+        this._autoRotDoneForStream = false;
+      }
+    } else {
+      this._rotAngle = Number(normalized) || 0;
+    }
+
+    this._applyRotationVisual();
+
+    if (broadcast) {
+      this.hub?.broadcast('rotation', { mode: this._rotMode, angle: this._rotAngle });
+    }
+    if (!silent && normalized !== 'auto') {
+      showToast(`Поворот видео: ${this._rotAngle}°`, 'info', 1400);
+    }
+  }
+
+  _applyRotationVisual() {
+    const stage = this.el.videoStage;
+    if (stage) {
+      stage.dataset.rot = String(this._rotAngle);
+    }
+    this._updateRotationScale();
+
+    if (this.el.rotateQuickLabel) {
+      this.el.rotateQuickLabel.textContent =
+        this._rotMode === 'auto' ? `Авто ${this._rotAngle}°` : `${this._rotAngle}°`;
+    }
+    if (this.el.btnRotateQuick) {
+      this.el.btnRotateQuick.classList.toggle('active', this._rotAngle !== 0 || this._rotMode === 'auto');
+    }
+    if (this.el.rotationStateText) {
+      this.el.rotationStateText.textContent =
+        this._rotMode === 'auto' ? `Авто (${this._rotAngle}°)` : `${this._rotAngle}°`;
+    }
+    if (this.el.rotationModes) {
+      this.el.rotationModes.querySelectorAll('[data-rot]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.rot === this._rotMode);
+      });
+    }
+  }
+
+  _updateRotationScale() {
+    const stage = this.el.videoStage;
+    if (!stage) return;
+    if (this._rotAngle !== 90 && this._rotAngle !== 270) {
+      stage.style.removeProperty('--rot-scale');
+      return;
+    }
+
+    const rect = stage.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const srcCanvas = this.el.streamCanvas || document.getElementById('streamCanvas');
+    const srcImg = this.el.streamImg || document.getElementById('streamImg');
+
+    let natW = 4;
+    let natH = 3;
+    if (srcCanvas && !srcCanvas.classList.contains('hidden') && srcCanvas.width > 0 && srcCanvas.height > 0) {
+      natW = srcCanvas.width;
+      natH = srcCanvas.height;
+    } else if (srcImg && !srcImg.classList.contains('hidden') && srcImg.naturalWidth > 0 && srcImg.naturalHeight > 0) {
+      natW = srcImg.naturalWidth;
+      natH = srcImg.naturalHeight;
+    }
+
+    const r = natW / natH;
+    const drawW = Math.min(rect.width, rect.height * r);
+    const drawH = drawW / r;
+    const scale = Math.min(rect.width / drawH, rect.height / drawW);
+    if (Number.isFinite(scale) && scale > 0.2 && scale < 3) {
+      stage.style.setProperty('--rot-scale', scale.toFixed(4));
+    }
+  }
+
+  /**
+   * Smart Auto-Orientation heuristic:
+   * Samples the current live frame into a tiny 48×48 grid and checks which side
+   * (top / right / bottom / left) has the brightest ceiling/sky/wall luminance
+   * relative to the opposite side, rotating so the brighter side sits at the top.
+   */
+  _runAutoRotation(announce = true) {
+    const srcCanvas = this.el.streamCanvas || document.getElementById('streamCanvas');
+    const srcImg = this.el.streamImg || document.getElementById('streamImg');
+    let source = null;
+    if (srcCanvas && !srcCanvas.classList.contains('hidden') && srcCanvas.width > 0 && srcCanvas.height > 0) {
+      source = srcCanvas;
+    } else if (srcImg && !srcImg.classList.contains('hidden') && srcImg.complete && srcImg.naturalWidth > 0) {
+      source = srcImg;
+    }
+    if (!source) return false;
+
+    try {
+      if (!this._autoRotCanvas) {
+        this._autoRotCanvas = document.createElement('canvas');
+        this._autoRotCanvas.width = 48;
+        this._autoRotCanvas.height = 48;
+      }
+      const ctx = this._autoRotCanvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(source, 0, 0, 48, 48);
+      const { data } = ctx.getImageData(0, 0, 48, 48);
+
+      const bandLuma = (x0, y0, x1, y1) => {
+        let sum = 0;
+        let cnt = 0;
+        for (let y = y0; y < y1; y++) {
+          for (let x = x0; x < x1; x++) {
+            const o = (y * 48 + x) * 4;
+            sum += data[o] * 0.299 + data[o + 1] * 0.587 + data[o + 2] * 0.114;
+            cnt++;
+          }
+        }
+        return cnt ? sum / cnt : 0;
+      };
+
+      const topL = bandLuma(6, 0, 42, 14);
+      const botL = bandLuma(6, 34, 42, 48);
+      const leftL = bandLuma(0, 6, 14, 42);
+      const rightL = bandLuma(34, 6, 48, 42);
+
+      // Contrast score for each candidate rotation (bringing brightest side to top)
+      const candidates = [
+        { angle: 0,   score: topL - botL },
+        { angle: 90,  score: leftL - rightL },
+        { angle: 180, score: botL - topL },
+        { angle: 270, score: rightL - leftL },
+      ];
+      candidates.sort((a, b) => b.score - a.score);
+      const best = candidates[0];
+
+      this._autoRotDoneForStream = true;
+      if (best && best.score > 4) {
+        this._rotAngle = best.angle;
+        this._applyRotationVisual();
+        this.hub?.broadcast('rotation', { mode: 'auto', angle: this._rotAngle });
+        if (announce) {
+          showToast(`Автоповорот: ${this._rotAngle}°`, 'success', 1800);
+        }
+      } else if (announce) {
+        showToast(`Автоповорот: ${this._rotAngle}° (ровный свет)`, 'info', 1800);
+      }
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -1134,6 +1396,9 @@ class StudioApp {
       } else if (key === 'v') {
         e.preventDefault();
         this.audio?.toggleMute?.();
+      } else if (key === 'o') {
+        e.preventDefault();
+        this.rotateStep(90);
       } else if (key === 'f') {
         e.preventDefault();
         this.toggleFullscreen();

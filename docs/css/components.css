@@ -1200,6 +1200,24 @@ input[type="range"]::-moz-range-thumb:hover {
   height: 100%;
   object-fit: contain;
   display: block;
+  transform-origin: center center;
+  transition: transform 220ms var(--ease-out);
+  will-change: transform;
+}
+
+.video-stage[data-rot="90"] #streamImg,
+.video-stage[data-rot="90"] #streamCanvas {
+  transform: rotate(90deg) scale(var(--rot-scale, 0.75));
+}
+
+.video-stage[data-rot="180"] #streamImg,
+.video-stage[data-rot="180"] #streamCanvas {
+  transform: rotate(180deg);
+}
+
+.video-stage[data-rot="270"] #streamImg,
+.video-stage[data-rot="270"] #streamCanvas {
+  transform: rotate(270deg) scale(var(--rot-scale, 0.75));
 }
 
 #streamImg.hidden,
