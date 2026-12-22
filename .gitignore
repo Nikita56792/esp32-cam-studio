@@ -1,0 +1,18 @@
+# PlatformIO build artifacts
+.pio/
+
+# Local media recordings (keep directory structure via .gitkeep)
+recordings/**/*.jpg
+recordings/**/*.mp4
+recordings/**/*.avi
+recordings/**/*.webm
+recordings/**/*.mjpeg
+
+# OS & editor files
+.DS_Store
+
+# Logs
+*.log
+
+# Node dependencies (if any)
+node_modules/

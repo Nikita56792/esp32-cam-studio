@@ -1,0 +1,1042 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#090b10">
+  <meta name="description" content="Веб-студия управления ESP32-CAM (ESP32CAM-7F9D5C): MJPEG-трансляция, запись, SD и Mac Finder, HW-508 Audio Studio.">
+  <title>ESP32-CAM Studio // 7F9D5C</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/components.css">
+</head>
+<body>
+  <div class="studio-app">
+    <!-- ===================================================================
+         TOP BAR
+         =================================================================== -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+            <circle cx="12" cy="13" r="3"/>
+          </svg>
+        </div>
+        <div class="brand-titles">
+          <h1 class="brand-name">ESP32-CAM Studio <span>// 7F9D5C</span></h1>
+          <span class="brand-sub">AI-Thinker OV2640 · Авто-сопряжение</span>
+        </div>
+      </div>
+
+      <div class="topbar-telemetry">
+        <div id="connBadge" class="pill is-connecting" data-state="connecting">
+          <span class="dot"></span>
+          <span id="connText">Поиск камеры…</span>
+        </div>
+        <span id="connMethodBadge" class="pill is-cyan mono">Мост Mac</span>
+        <span id="deviceIdPill" class="pill mono" title="Идентификатор устройства">ESP32CAM-7F9D5C</span>
+        <span id="wifiRssiPill" class="pill mono" title="Уровень сигнала Wi-Fi">Wi-Fi — dBm</span>
+        <span id="wifiIpPill" class="pill mono" title="IP-адрес ESP32">IP —</span>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btnReconnect" class="btn btn-sm btn-primary" type="button" title="Переподключиться к камере">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/>
+            <path d="M21 3v5h-5"/>
+          </svg>
+          <span>Подключить</span>
+        </button>
+        <button id="btnOpenDiag" class="btn btn-sm btn-ghost" type="button" title="Открыть сеть и диагностику">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+          </svg>
+          <span>Диагностика</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ===================================================================
+         NAVIGATION TABS
+         =================================================================== -->
+    <nav class="studio-nav" role="tablist" aria-label="Разделы студии">
+      <button class="nav-tab active" type="button" role="tab" aria-selected="true" data-tab="live">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="23 7 16 12 23 17 23 7"/>
+          <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+        </svg>
+        <span>Прямой эфир</span>
+      </button>
+
+      <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="record">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/>
+          <circle cx="12" cy="12" r="3" fill="currentColor"/>
+        </svg>
+        <span>Студия записи</span>
+      </button>
+
+      <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="finder">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+        </svg>
+        <span>Файлы: Mac и SD</span>
+      </button>
+
+      <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="audio">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+        </svg>
+        <span>Аудио HW-508</span>
+      </button>
+
+      <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="network">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+          <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
+          <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+          <line x1="12" y1="20" x2="12.01" y2="20"/>
+        </svg>
+        <span>Сеть и диагностика</span>
+      </button>
+    </nav>
+
+    <!-- ===================================================================
+         MAIN WORKSPACE
+         =================================================================== -->
+    <main class="studio-main">
+
+      <!-- =================================================================
+           TAB 1: LIVE STREAM & CAMERA CONTROLS
+           ================================================================= -->
+      <section id="tab-live" class="tab-panel active" role="tabpanel">
+        <div class="live-layout">
+          <!-- Left: Video Viewport -->
+          <div class="stage-column">
+            <div id="videoStage" class="video-stage">
+              <img id="streamImg" class="hidden" alt="Прямая трансляция ESP32-CAM 7F9D5C">
+              <canvas id="streamCanvas" class="hidden"></canvas>
+
+              <div id="streamPlaceholder" class="stream-placeholder">
+                <div class="placeholder-ring">
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M23 7l-7 5 7 5V7z"/>
+                    <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+                  </svg>
+                </div>
+                <div class="placeholder-title">Ожидание видеопотока ESP32CAM-7F9D5C</div>
+                <div class="placeholder-sub">
+                  Автоматический поиск локального моста Mac (127.0.0.1:8787) или прямого подключения по сети School…
+                </div>
+              </div>
+
+              <!-- HUD Overlay Top -->
+              <div class="hud-top">
+                <div class="hud-chips">
+                  <span id="hudRes" class="hud-chip cyan">VGA 640×480</span>
+                  <span id="hudActualFps" class="hud-chip emerald">-- FPS</span>
+                  <span id="hudExpectedFps" class="hud-chip">План: ~20-25 FPS</span>
+                  <span id="hudBitrate" class="hud-chip">-- KB/s</span>
+                  <span id="hudLatency" class="hud-chip">-- ms</span>
+                </div>
+                <div id="hudRecBadge" class="hud-rec-badge hidden">
+                  <span class="hud-rec-dot"></span>
+                  <span>REC</span>
+                </div>
+              </div>
+
+              <!-- Quick Stage Action Toolbar -->
+              <div class="stage-toolbar">
+                <button id="btnQuickPhoto" class="btn btn-primary" type="button" title="Сделать быстрый снимок">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                    <circle cx="12" cy="13" r="4"/>
+                  </svg>
+                  <span class="btn-label">Фото</span>
+                </button>
+                <button id="btnQuickRec" class="btn btn-danger" type="button" title="Начать / остановить запись видео">
+                  <svg viewBox="0 0 24 24" fill="currentColor">
+                    <circle cx="12" cy="12" r="6"/>
+                  </svg>
+                  <span class="btn-label">Запись</span>
+                </button>
+                <button id="btnFlashToggle" class="btn" type="button" title="Включить / выключить вспышку GPIO 4">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+                  </svg>
+                  <span class="btn-label">Вспышка</span>
+                </button>
+                <button id="btnStreamReload" class="btn" type="button" title="Перезапустить MJPEG-поток">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="23 4 23 10 17 10"/>
+                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                  </svg>
+                  <span class="btn-label">Поток</span>
+                </button>
+                <button id="btnFullscreen" class="btn" type="button" title="На весь экран">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="15 3 21 3 21 9"/>
+                    <polyline points="9 21 3 21 3 15"/>
+                    <line x1="21" y1="3" x2="14" y2="10"/>
+                    <line x1="3" y1="21" x2="10" y2="14"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Camera Control Deck -->
+          <aside class="controls-column">
+            <div class="studio-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <div class="card-icon">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="12" cy="12" r="3"/>
+                      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                    </svg>
+                  </div>
+                  <div>
+                    <h2 class="card-title">Сенсор OV2640</h2>
+                    <p class="card-subtitle">Разрешение, оптика и экспозиция</p>
+                  </div>
+                </div>
+                <button id="btnCamReset" class="btn btn-sm btn-ghost" type="button">Сброс</button>
+              </div>
+
+              <div class="card-body">
+                <!-- Resolution Grid -->
+                <div>
+                  <div class="section-label">
+                    <span>Разрешение и ожидаемый FPS</span>
+                  </div>
+                  <div id="resolutionGrid" class="resolution-grid">
+                    <button type="button" class="res-btn" data-framesize="6">
+                      <span class="res-meta"><span class="res-name">QVGA</span><span class="res-dims">320×240</span></span>
+                      <span class="fps-badge">~22-28 FPS</span>
+                    </button>
+                    <button type="button" class="res-btn" data-framesize="10">
+                      <span class="res-meta"><span class="res-name">VGA</span><span class="res-dims">640×480</span></span>
+                      <span class="fps-badge">~16-24 FPS</span>
+                    </button>
+                    <button type="button" class="res-btn active" data-framesize="11">
+                      <span class="res-meta"><span class="res-name">SVGA</span><span class="res-dims">800×600</span></span>
+                      <span class="fps-badge mid">~14-22 FPS</span>
+                    </button>
+                    <button type="button" class="res-btn" data-framesize="12">
+                      <span class="res-meta"><span class="res-name">XGA</span><span class="res-dims">1024×768</span></span>
+                      <span class="fps-badge mid">~8-14 FPS</span>
+                    </button>
+                    <button type="button" class="res-btn" data-framesize="13">
+                      <span class="res-meta"><span class="res-name">HD</span><span class="res-dims">1280×720</span></span>
+                      <span class="fps-badge mid">~7-13 FPS</span>
+                    </button>
+                    <button type="button" class="res-btn" data-framesize="15">
+                      <span class="res-meta"><span class="res-name">UXGA</span><span class="res-dims">1600×1200</span></span>
+                      <span class="fps-badge low">~4-8 FPS</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Select Fallback & Expected FPS Info -->
+                <div class="field">
+                  <label for="selFramesize">Точный выбор формата кадра</label>
+                  <select id="selFramesize" class="select">
+                    <option value="0">96X96 (96×96)</option>
+                    <option value="1">QQVGA (160×120)</option>
+                    <option value="3">QCIF (176×144)</option>
+                    <option value="4">HQVGA (240×176)</option>
+                    <option value="5">240X240 (240×240)</option>
+                    <option value="6">QVGA (320×240)</option>
+                    <option value="8">CIF (400×296)</option>
+                    <option value="9">HVGA (480×320)</option>
+                    <option value="10">VGA (640×480)</option>
+                    <option value="11" selected>SVGA (800×600)</option>
+                    <option value="12">XGA (1024×768)</option>
+                    <option value="13">HD (1280×720)</option>
+                    <option value="14">SXGA (1280×1024)</option>
+                    <option value="15">UXGA (1600×1200)</option>
+                  </select>
+                </div>
+
+                <div id="expectedFpsInfo" class="info-banner mono">
+                  SVGA 800×600 · Ожидаемо: ~14-22 FPS · Рекомендуемое качество JPEG: 12
+                </div>
+
+                <div class="divider"></div>
+
+                <!-- Sliders -->
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label for="rngQuality">Качество JPEG (меньше = чётче)</label>
+                    <span id="valQuality" class="slider-val">12</span>
+                  </div>
+                  <input id="rngQuality" type="range" min="4" max="63" step="1" value="12">
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label for="rngFlash">Яркость вспышки (GPIO 4)</label>
+                    <span id="valFlash" class="slider-val">0</span>
+                  </div>
+                  <input id="rngFlash" type="range" min="0" max="255" step="1" value="0">
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label for="rngBrightness">Яркость</label>
+                    <span id="valBrightness" class="slider-val">0</span>
+                  </div>
+                  <input id="rngBrightness" type="range" min="-2" max="2" step="1" value="0">
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label for="rngContrast">Контраст</label>
+                    <span id="valContrast" class="slider-val">0</span>
+                  </div>
+                  <input id="rngContrast" type="range" min="-2" max="2" step="1" value="0">
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label for="rngSaturation">Насыщенность</label>
+                    <span id="valSaturation" class="slider-val">0</span>
+                  </div>
+                  <input id="rngSaturation" type="range" min="-2" max="2" step="1" value="0">
+                </div>
+
+                <div class="divider"></div>
+
+                <!-- Sensor Checkboxes -->
+                <div class="toggle-grid">
+                  <label class="toggle-item">
+                    <span>Зеркало (H)</span>
+                    <input id="chkHmirror" type="checkbox">
+                  </label>
+                  <label class="toggle-item">
+                    <span>Переворот (V)</span>
+                    <input id="chkVflip" type="checkbox">
+                  </label>
+                  <label class="toggle-item">
+                    <span>Авто ББ (AWB)</span>
+                    <input id="chkAwb" type="checkbox" checked>
+                  </label>
+                  <label class="toggle-item">
+                    <span>Авто эксп. (AEC)</span>
+                    <input id="chkAec" type="checkbox" checked>
+                  </label>
+                  <label class="toggle-item">
+                    <span>Авто усил. (AGC)</span>
+                    <input id="chkAgc" type="checkbox" checked>
+                  </label>
+                </div>
+
+                <div class="field">
+                  <label for="selSpecialEffect">Спецэффект сенсора</label>
+                  <select id="selSpecialEffect" class="select">
+                    <option value="0" selected>Без эффекта</option>
+                    <option value="1">Негатив</option>
+                    <option value="2">Чёрно-белый</option>
+                    <option value="3">Красный оттенок</option>
+                    <option value="4">Зелёный оттенок</option>
+                    <option value="5">Синий оттенок</option>
+                    <option value="6">Сепия</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           TAB 2: RECORDING STUDIO
+           ================================================================= -->
+      <section id="tab-record" class="tab-panel" role="tabpanel">
+        <!-- Target Selector Bar -->
+        <div class="glass-panel record-target-bar">
+          <div>
+            <h2 class="card-title">Хранилище записи</h2>
+            <p class="card-subtitle">Выберите, куда сохранять фото, видео и таймлапс</p>
+          </div>
+          <div class="segmented-control" role="radiogroup" aria-label="Целевое хранилище">
+            <label class="seg-option">
+              <input id="recTargetLocal" type="radio" name="recTarget" value="local" checked>
+              <span>💻 Mac (H.264 MP4 / Finder)</span>
+            </label>
+            <label class="seg-option">
+              <input id="recTargetSd" type="radio" name="recTarget" value="sd">
+              <span>💾 SD-карта ESP32 (MJPEG AVI)</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 3 Recording Cards -->
+        <div class="record-grid">
+          <!-- Photo Capture Card -->
+          <article class="studio-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <div class="card-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                    <circle cx="12" cy="13" r="4"/>
+                  </svg>
+                </div>
+                <div>
+                  <h3 class="card-title">Фотосъёмка</h3>
+                  <p class="card-subtitle">Одиночный кадр JPEG высокого качества</p>
+                </div>
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="field">
+                <label for="photoPrefix">Префикс имени файла</label>
+                <input id="photoPrefix" class="input mono" type="text" value="IMG" maxlength="24">
+              </div>
+              <div class="field">
+                <label for="photoQuality">Качество JPEG (4–63)</label>
+                <input id="photoQuality" class="input mono" type="number" min="4" max="63" value="10">
+              </div>
+              <label class="toggle-item">
+                <span>Подсветка вспышкой при снимке</span>
+                <input id="photoFlash" type="checkbox" value="180">
+              </label>
+              <button id="btnTakePhoto" class="btn btn-primary btn-lg" type="button">
+                Сделать снимок
+              </button>
+            </div>
+          </article>
+
+          <!-- Video Recording Card -->
+          <article class="studio-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <div class="card-icon crimson">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polygon points="23 7 16 12 23 17 23 7"/>
+                    <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+                  </svg>
+                </div>
+                <div>
+                  <h3 class="card-title">Запись видео</h3>
+                  <p class="card-subtitle">MP4 через ffmpeg (Mac) или AVI (SD)</p>
+                </div>
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="field-grid">
+                <div class="field">
+                  <label for="videoFps">Целевой FPS</label>
+                  <input id="videoFps" class="input mono" type="number" min="1" max="30" value="15">
+                </div>
+                <div class="field">
+                  <label for="videoMaxDuration">Макс. длительность (с)</label>
+                  <input id="videoMaxDuration" class="input mono" type="number" min="5" max="3600" value="120">
+                </div>
+              </div>
+              <div class="field-grid">
+                <div class="field">
+                  <label for="videoQuality">Качество JPEG</label>
+                  <input id="videoQuality" class="input mono" type="number" min="4" max="63" value="12">
+                </div>
+                <div class="field">
+                  <label for="videoPrefix">Префикс</label>
+                  <input id="videoPrefix" class="input mono" type="text" value="VID" maxlength="24">
+                </div>
+              </div>
+              <div class="btn-row">
+                <button id="btnStartVideo" class="btn btn-danger-solid" type="button">Начать запись</button>
+                <button id="btnStopVideo" class="btn btn-ghost" type="button">Остановить</button>
+              </div>
+              <div id="videoStatusBox" class="status-box">
+                Готов к записи видео
+              </div>
+            </div>
+          </article>
+
+          <!-- Timelapse Card -->
+          <article class="studio-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <div class="card-icon amber">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10"/>
+                    <polyline points="12 6 12 12 16 14"/>
+                  </svg>
+                </div>
+                <div>
+                  <h3 class="card-title">Таймлапс</h3>
+                  <p class="card-subtitle">Интервальная съёмка со сборкой в видео</p>
+                </div>
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="field-grid">
+                <div class="field">
+                  <label for="tlIntervalMs">Интервал (мс)</label>
+                  <input id="tlIntervalMs" class="input mono" type="number" min="500" max="3600000" step="500" value="5000">
+                </div>
+                <div class="field">
+                  <label for="tlMaxFrames">Макс. кадров</label>
+                  <input id="tlMaxFrames" class="input mono" type="number" min="2" max="10000" value="120">
+                </div>
+              </div>
+              <div class="field-grid">
+                <div class="field">
+                  <label for="tlOutputFps">FPS итога</label>
+                  <input id="tlOutputFps" class="input mono" type="number" min="1" max="60" value="24">
+                </div>
+                <div class="field">
+                  <label for="tlMode">Режим</label>
+                  <select id="tlMode" class="select">
+                    <option value="frames" selected>Кадры JPEG</option>
+                    <option value="avi">Видео AVI (SD)</option>
+                    <option value="mp4">Видео MP4 (Mac)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="tlPrefix">Префикс серии</label>
+                <input id="tlPrefix" class="input mono" type="text" value="TL" maxlength="24">
+              </div>
+              <div class="toggle-grid">
+                <label class="toggle-item">
+                  <span>Вспышка</span>
+                  <input id="tlFlash" type="checkbox" value="180">
+                </label>
+                <label class="toggle-item">
+                  <span>Собрать MP4</span>
+                  <input id="tlCompileMp4" type="checkbox" checked>
+                </label>
+              </div>
+              <div class="btn-row">
+                <button id="btnStartTimelapse" class="btn btn-emerald" type="button">Старт таймлапса</button>
+                <button id="btnStopTimelapse" class="btn btn-ghost" type="button">Стоп</button>
+              </div>
+              <div id="tlStatusBox" class="status-box">
+                Таймлапс не активен
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           TAB 3: DUAL-PANE LOCAL FINDER & SD EXPLORER
+           ================================================================= -->
+      <section id="tab-finder" class="tab-panel" role="tabpanel">
+        <div class="finder-grid">
+          <!-- Left Pane: Local Mac Finder -->
+          <div class="studio-card finder-pane">
+            <div class="card-header">
+              <div class="card-title-group">
+                <div class="card-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
+                    <line x1="8" y1="21" x2="16" y2="21"/>
+                    <line x1="12" y1="17" x2="12" y2="21"/>
+                  </svg>
+                </div>
+                <div>
+                  <h2 class="card-title">Локальный Finder (Mac)</h2>
+                  <p class="card-subtitle">Папка записей recordings/</p>
+                </div>
+              </div>
+              <span id="localFinderModeBadge" class="pill is-cyan mono">Mac Bridge</span>
+            </div>
+
+            <div class="finder-toolbar">
+              <div class="btn-row">
+                <button id="btnLocalRefresh" class="btn btn-sm" type="button">Обновить</button>
+                <button id="btnLocalMkdir" class="btn btn-sm" type="button">+ Папка</button>
+                <button id="btnLocalUpload" class="btn btn-sm" type="button">Загрузить</button>
+                <input id="localUploadInput" type="file" multiple class="hidden">
+                <button id="btnLocalOpenFolder" class="btn btn-sm btn-ghost" type="button">Открыть в Finder</button>
+              </div>
+            </div>
+
+            <div id="localBreadcrumb" class="breadcrumb-bar">
+              <button type="button" class="crumb-btn" data-path="/">/</button>
+            </div>
+
+            <div id="localFileList" class="file-list">
+              <div class="empty-state">Подключите Mac Bridge для просмотра локальных файлов</div>
+            </div>
+          </div>
+
+          <!-- Right Pane: ESP32 SD Card Explorer -->
+          <div class="studio-card finder-pane">
+            <div class="card-header">
+              <div class="card-title-group">
+                <div class="card-icon emerald">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M6 2h9l5 5v15a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/>
+                    <line x1="9" y1="6" x2="9" y2="10"/>
+                    <line x1="13" y1="6" x2="13" y2="10"/>
+                  </svg>
+                </div>
+                <div>
+                  <h2 class="card-title">SD-карта ESP32</h2>
+                  <p class="card-subtitle">1-битный режим SD_MMC · FAT32</p>
+                </div>
+              </div>
+              <span id="sdStatusBadge" class="pill mono">Проверка…</span>
+            </div>
+
+            <div class="sd-storage-strip">
+              <div class="sd-storage-meta">
+                <span>Заполненность SD-карты</span>
+                <span id="sdStorageText" class="mono">— / — МБ</span>
+              </div>
+              <div class="progress-track">
+                <div id="sdStorageBar" class="progress-fill" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div class="finder-toolbar">
+              <div class="btn-row">
+                <button id="btnSdRefresh" class="btn btn-sm" type="button">Обновить</button>
+                <button id="btnSdMount" class="btn btn-sm btn-emerald" type="button">Монтировать</button>
+                <button id="btnSdFormat" class="btn btn-sm btn-danger" type="button">Форматировать FAT32</button>
+              </div>
+            </div>
+
+            <div id="sdBreadcrumb" class="breadcrumb-bar">
+              <button type="button" class="crumb-btn" data-path="/">/</button>
+            </div>
+
+            <div id="sdFileList" class="file-list">
+              <div class="empty-state">Ожидание списка файлов с SD-карты…</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           TAB 4: HW-508 AUDIO STUDIO
+           ================================================================= -->
+      <section id="tab-audio" class="tab-panel" role="tabpanel">
+        <div class="audio-grid">
+          <!-- Live Microphone & Oscilloscope -->
+          <article class="studio-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <div class="card-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                    <line x1="12" y1="19" x2="12" y2="23"/>
+                    <line x1="8" y1="23" x2="16" y2="23"/>
+                  </svg>
+                </div>
+                <div>
+                  <h2 class="card-title">Живой микрофон и рация (PTT)</h2>
+                  <p class="card-subtitle">Поток PCM 8 кГц через WebSocket → HW-508</p>
+                </div>
+              </div>
+              <button id="btnAudioStopAll" class="btn btn-sm btn-danger" type="button">Стоп звук</button>
+            </div>
+
+            <div class="card-body">
+              <div class="scope-wrap">
+                <canvas id="audioScopeCanvas" width="600" height="120"></canvas>
+              </div>
+
+              <div class="vu-meter">
+                <div class="slider-head">
+                  <span>Уровень сигнала (VU)</span>
+                  <span id="micStatusText" class="mic-status-pill">Микрофон выключен</span>
+                </div>
+                <div class="vu-track">
+                  <div id="micVuBar" class="vu-fill" style="width: 0%"></div>
+                </div>
+              </div>
+
+              <div class="ptt-stage">
+                <button id="btnMicPtt" class="btn btn-ptt" type="button">
+                  🎙️ Удерживайте для речи (PTT)
+                </button>
+                <button id="btnMicToggle" class="btn btn-lg" type="button">
+                  Свободные руки
+                </button>
+              </div>
+
+              <div class="slider-row">
+                <div class="slider-head">
+                  <label for="rngMicGain">Усиление микрофона</label>
+                  <span id="valMicGain" class="slider-val">1.5×</span>
+                </div>
+                <input id="rngMicGain" type="range" min="0.5" max="4.0" step="0.1" value="1.5">
+              </div>
+
+              <label class="toggle-item">
+                <span>Пьезо-эквалайзер (ВЧ-фильтр для HW-508)</span>
+                <input id="chkPiezoEq" type="checkbox" checked>
+              </label>
+            </div>
+          </article>
+
+          <!-- HW-508 Pinout & Music Player -->
+          <div style="display:flex; flex-direction:column; gap:var(--space-5);">
+            <!-- Hardware Audio Config -->
+            <article class="studio-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <div class="card-icon emerald">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <rect x="4" y="4" width="16" height="16" rx="2"/>
+                      <rect x="9" y="9" width="6" height="6"/>
+                    </svg>
+                  </div>
+                  <div>
+                    <h2 class="card-title">Конфигурация HW-508</h2>
+                    <p class="card-subtitle">GPIO 13 + опциональный дифференциальный GPIO 12 (+6 дБ)</p>
+                  </div>
+                </div>
+                <button id="btnSaveAudioCfg" class="btn btn-sm btn-primary" type="button">Применить</button>
+              </div>
+              <div class="card-body">
+                <div class="field-grid">
+                  <div class="field">
+                    <label for="audioPinSel">Сигнальный пин</label>
+                    <select id="audioPinSel" class="select mono">
+                      <option value="13" selected>GPIO 13 (по умолчанию)</option>
+                      <option value="12">GPIO 12</option>
+                      <option value="14">GPIO 14</option>
+                      <option value="15">GPIO 15</option>
+                      <option value="2">GPIO 2</option>
+                      <option value="16">GPIO 16</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="audioDiffPinSel">Дифф. пин (противофаза)</label>
+                    <select id="audioDiffPinSel" class="select mono">
+                      <option value="12" selected>GPIO 12 (+6 дБ мост)</option>
+                      <option value="13">GPIO 13</option>
+                      <option value="14">GPIO 14</option>
+                      <option value="15">GPIO 15</option>
+                      <option value="2">GPIO 2</option>
+                      <option value="-1">Отключён</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label for="rngAudioVol">Громкость зуммера</label>
+                    <span id="valAudioVol" class="slider-val">85%</span>
+                  </div>
+                  <input id="rngAudioVol" type="range" min="0" max="100" step="1" value="85">
+                </div>
+
+                <div class="toggle-grid">
+                  <label class="toggle-item">
+                    <span>Дифф. режим 2× (+6 дБ)</span>
+                    <input id="chkAudioDiff" type="checkbox">
+                  </label>
+                  <label class="toggle-item">
+                    <span>Акустический буст</span>
+                    <input id="chkAudioBoost" type="checkbox" checked>
+                  </label>
+                </div>
+              </div>
+            </article>
+
+            <!-- Music File Streaming -->
+            <article class="studio-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <div class="card-icon amber">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M9 18V5l12-2v13"/>
+                      <circle cx="6" cy="18" r="3"/>
+                      <circle cx="18" cy="16" r="3"/>
+                    </svg>
+                  </div>
+                  <div>
+                    <h2 class="card-title">Воспроизведение аудиофайла</h2>
+                    <p class="card-subtitle">MP3, WAV, OGG, M4A → ресемплинг 8 кГц PCM</p>
+                  </div>
+                </div>
+              </div>
+              <div class="card-body">
+                <input id="audioFileInput" type="file" accept="audio/*" class="hidden">
+                <div id="audioDropZone" class="drop-zone" role="button" tabindex="0">
+                  <div>Перетащите аудиофайл сюда или нажмите для выбора</div>
+                  <div id="audioTrackName" class="track-name">Файл не выбран</div>
+                </div>
+
+                <div class="player-controls">
+                  <button id="btnMusicPlay" class="btn btn-primary" type="button">▶ Играть</button>
+                  <button id="btnMusicStop" class="btn btn-ghost" type="button">■ Стоп</button>
+                  <div class="player-progress">
+                    <div class="progress-track">
+                      <div id="musicProgressBar" class="progress-fill" style="width: 0%"></div>
+                    </div>
+                    <div id="musicTimeText" class="player-time">00:00 / 00:00</div>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <!-- Sirens, Melodies & Tone Generator -->
+          <article class="studio-card audio-full-span">
+            <div class="card-header">
+              <div class="card-title-group">
+                <div class="card-icon crimson">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+                  </svg>
+                </div>
+                <div>
+                  <h2 class="card-title">Сирены, мелодии и генератор тона</h2>
+                  <p class="card-subtitle">Аппаратный LEDC синтез на ESP32 без нагрузки на Wi-Fi</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <div class="audio-grid">
+                <div>
+                  <div class="section-label"><span>Сирены и сигналы тревоги</span></div>
+                  <div id="sirenButtons" class="preset-grid">
+                    <button type="button" class="preset-btn" data-siren="police" data-pattern="police">🚨 Полиция</button>
+                    <button type="button" class="preset-btn" data-siren="ambulance" data-pattern="ambulance">🚑 Скорая</button>
+                    <button type="button" class="preset-btn" data-siren="fire" data-pattern="fire">🚒 Пожарная</button>
+                    <button type="button" class="preset-btn" data-siren="alarm" data-pattern="alarm">🔔 Тревога</button>
+                    <button type="button" class="preset-btn" data-siren="sonar" data-pattern="sonar">📡 Сонар</button>
+                    <button type="button" class="preset-btn" data-siren="sweep" data-pattern="sweep">⚡ Свип</button>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="section-label"><span>Встроенные мелодии</span></div>
+                  <div id="melodyButtons" class="preset-grid">
+                    <button type="button" class="preset-btn" data-melody="mario">🍄 Марио</button>
+                    <button type="button" class="preset-btn" data-melody="imperial">⚔️ Имперский</button>
+                    <button type="button" class="preset-btn" data-melody="tetris">🧱 Тетрис</button>
+                    <button type="button" class="preset-btn" data-melody="nokia">📱 Нокия</button>
+                    <button type="button" class="preset-btn" data-melody="chime">🔔 Звонок</button>
+                    <button type="button" class="preset-btn" data-melody="success">✨ Готово</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="divider"></div>
+
+              <!-- Tone Generator -->
+              <div class="audio-grid" style="align-items:end;">
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label for="rngToneFreq">Частота генератора (резонанс HW-508 ~2400 Гц)</label>
+                    <span id="valToneFreq" class="slider-val">2400 Гц</span>
+                  </div>
+                  <input id="rngToneFreq" type="range" min="100" max="8000" step="10" value="2400">
+                </div>
+                <div class="btn-row">
+                  <button id="btnTonePlay" class="btn btn-primary" type="button">Подать тон</button>
+                  <button id="btnToneSweep" class="btn btn-amber" type="button">Свип 400→4000 Гц</button>
+                </div>
+              </div>
+
+              <div class="divider"></div>
+
+              <!-- Interactive Piano Keyboard -->
+              <div>
+                <div class="section-label">
+                  <span>Синтезатор-пианино (C4 – C6)</span>
+                  <span class="mono">Клик или касание</span>
+                </div>
+                <div class="piano-scroll">
+                  <div id="pianoKeys" class="piano-keys">
+                    <button type="button" class="piano-key white" data-note="C4" data-freq="262">C4</button>
+                    <button type="button" class="piano-key black" data-note="C#4" data-freq="277">C#</button>
+                    <button type="button" class="piano-key white" data-note="D4" data-freq="294">D4</button>
+                    <button type="button" class="piano-key black" data-note="D#4" data-freq="311">D#</button>
+                    <button type="button" class="piano-key white" data-note="E4" data-freq="330">E4</button>
+                    <button type="button" class="piano-key white" data-note="F4" data-freq="349">F4</button>
+                    <button type="button" class="piano-key black" data-note="F#4" data-freq="370">F#</button>
+                    <button type="button" class="piano-key white" data-note="G4" data-freq="392">G4</button>
+                    <button type="button" class="piano-key black" data-note="G#4" data-freq="415">G#</button>
+                    <button type="button" class="piano-key white" data-note="A4" data-freq="440">A4</button>
+                    <button type="button" class="piano-key black" data-note="A#4" data-freq="466">A#</button>
+                    <button type="button" class="piano-key white" data-note="B4" data-freq="494">B4</button>
+                    <button type="button" class="piano-key white" data-note="C5" data-freq="523">C5</button>
+                    <button type="button" class="piano-key black" data-note="C#5" data-freq="554">C#</button>
+                    <button type="button" class="piano-key white" data-note="D5" data-freq="587">D5</button>
+                    <button type="button" class="piano-key black" data-note="D#5" data-freq="622">D#</button>
+                    <button type="button" class="piano-key white" data-note="E5" data-freq="659">E5</button>
+                    <button type="button" class="piano-key white" data-note="F5" data-freq="698">F5</button>
+                    <button type="button" class="piano-key black" data-note="F#5" data-freq="740">F#</button>
+                    <button type="button" class="piano-key white" data-note="G5" data-freq="784">G5</button>
+                    <button type="button" class="piano-key black" data-note="G#5" data-freq="831">G#</button>
+                    <button type="button" class="piano-key white" data-note="A5" data-freq="880">A5</button>
+                    <button type="button" class="piano-key black" data-note="A#5" data-freq="932">A#</button>
+                    <button type="button" class="piano-key white" data-note="B5" data-freq="988">B5</button>
+                    <button type="button" class="piano-key white" data-note="C6" data-freq="1047">C6</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           TAB 5: NETWORK & DIAGNOSTICS
+           ================================================================= -->
+      <section id="tab-network" class="tab-panel" role="tabpanel">
+        <!-- Live Telemetry KPI Grid -->
+        <div id="diagGrid" class="diag-grid">
+          <div class="diag-card">
+            <span class="diag-label">Устройство</span>
+            <span class="diag-value cyan">ESP32CAM-7F9D5C</span>
+          </div>
+          <div class="diag-card">
+            <span class="diag-label">Целевой MAC</span>
+            <span class="diag-value">38:18:2B:7F:9D:5C</span>
+          </div>
+          <div class="diag-card">
+            <span class="diag-label">Wi-Fi сеть</span>
+            <span class="diag-value">School</span>
+          </div>
+          <div class="diag-card">
+            <span class="diag-label">Состояние</span>
+            <span class="diag-value amber">Ожидание телеметрии…</span>
+          </div>
+        </div>
+
+        <div class="network-split">
+          <!-- Transport Settings -->
+          <article class="studio-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <div class="card-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10"/>
+                    <line x1="2" y1="12" x2="22" y2="12"/>
+                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+                  </svg>
+                </div>
+                <div>
+                  <h2 class="card-title">Транспорт и авто-сопряжение</h2>
+                  <p class="card-subtitle">Локальный мост Mac или прямой IP ESP32</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <div class="field">
+                <label for="bridgeUrlInput">URL локального моста Mac</label>
+                <input id="bridgeUrlInput" class="input mono" type="url" value="http://127.0.0.1:8787" placeholder="http://127.0.0.1:8787">
+              </div>
+
+              <div class="field">
+                <label for="directIpInput">Прямой IP-адрес ESP32 (необязательно)</label>
+                <input id="directIpInput" class="input mono" type="text" placeholder="например, 192.168.1.42">
+              </div>
+
+              <div class="btn-row">
+                <button id="btnSaveTransport" class="btn btn-primary" type="button">Сохранить и применить</button>
+                <button id="btnScanNow" class="btn btn-emerald" type="button">Сканировать сеть</button>
+              </div>
+
+              <div class="divider"></div>
+
+              <div>
+                <div class="section-label"><span>Запуск локального моста на Mac</span></div>
+                <pre id="bridgeInstallCmd" class="code-block">cd /Users/nikitasyzdykov/Desktop/esp && ./bridge/start-bridge.sh</pre>
+              </div>
+
+              <div class="divider"></div>
+
+              <div class="btn-row">
+                <button id="btnRebootEsp" class="btn btn-danger" type="button">Перезагрузить ESP32</button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Diagnostic Log -->
+          <article class="studio-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <div class="card-icon emerald">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="4 17 10 11 4 5"/>
+                    <line x1="12" y1="19" x2="20" y2="19"/>
+                  </svg>
+                </div>
+                <div>
+                  <h2 class="card-title">Журнал диагностики</h2>
+                  <p class="card-subtitle">События транспорта, сопряжения и потока</p>
+                </div>
+              </div>
+            </div>
+            <div class="card-body">
+              <div id="diagLog" class="diag-log" aria-live="polite"></div>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- =====================================================================
+       MODAL: FILE PREVIEW
+       ===================================================================== -->
+  <div id="previewModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="previewTitle" class="modal-title">Предпросмотр файла</h3>
+        <button id="previewCloseBtn" class="btn btn-sm btn-ghost" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <div id="previewBody" class="modal-body preview-media-body"></div>
+      <div class="modal-footer">
+        <a id="previewDownloadBtn" class="btn btn-primary" href="#" download>Скачать файл</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL: FORMAT SD CARD CONFIRMATION
+       ===================================================================== -->
+  <div id="formatModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="formatModalTitle">
+    <div class="modal-dialog modal-sm">
+      <div class="modal-header">
+        <h3 id="formatModalTitle" class="modal-title">Форматирование SD-карты (FAT32)</h3>
+      </div>
+      <div class="modal-body">
+        <div class="danger-callout">
+          <strong>Внимание!</strong> Все фото, видео и таймлапсы на SD-карте будут безвозвратно удалены.
+          После форматирования будут пересозданы каталоги <code class="mono">/photos</code>, <code class="mono">/videos</code> и <code class="mono">/timelapses</code>.
+        </div>
+        <div class="field">
+          <label for="formatConfirmInput">Для подтверждения введите <strong class="mono">FORMAT_SD</strong>:</label>
+          <input id="formatConfirmInput" class="input mono" type="text" placeholder="FORMAT_SD" autocomplete="off">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnCancelFormat" class="btn btn-ghost" type="button">Отмена</button>
+        <button id="btnConfirmFormat" class="btn btn-danger-solid" type="button">Форматировать SD</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       TOAST NOTIFICATIONS
+       ===================================================================== -->
+  <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

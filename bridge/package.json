@@ -1,0 +1,13 @@
+{
+  "name": "esp32-cam-bridge",
+  "version": "2.0.0",
+  "description": "Local macOS bridge for ESP32-CAM Studio (ESP32CAM-7F9D5C): exclusive discovery, shared MJPEG fan-out, native RFC6455 WebSocket audio/events, local FFmpeg recorder, and macOS Finder integration.",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
