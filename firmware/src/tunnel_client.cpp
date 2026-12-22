@@ -320,16 +320,19 @@ bool sendRpcChunk(WiFiClient& cli, uint32_t reqId, uint16_t statusCode, bool isF
 bool executeLocalRpcAndReply(WiFiClient& wsCli, uint32_t reqId, const String& method,
                              const String& path, const String& body) {
   WiFiClient local;
-  local.setTimeout(30);
-  IPAddress localIp = WiFi.localIP();
-  if (!local.connect(localIp, HTTP_API_PORT)) {
-    const char* err = "{\"ok\":false,\"error\":\"Local loopback HTTP connect failed\"}";
-    return sendRpcChunk(wsCli, reqId, 502, true, "application/json",
-                        reinterpret_cast<const uint8_t*>(err), strlen(err));
+  local.setTimeout(5000);
+  IPAddress loopbackIp(127, 0, 0, 1);
+  if (!local.connect(loopbackIp, HTTP_API_PORT)) {
+    IPAddress localIp = WiFi.localIP();
+    if (!local.connect(localIp, HTTP_API_PORT)) {
+      const char* err = "{\"ok\":false,\"error\":\"Local loopback HTTP connect failed\"}";
+      return sendRpcChunk(wsCli, reqId, 502, true, "application/json",
+                          reinterpret_cast<const uint8_t*>(err), strlen(err));
+    }
   }
 
   String httpReq = method + " " + path + " HTTP/1.1\r\n";
-  httpReq += "Host: " + localIp.toString() + "\r\n";
+  httpReq += "Host: 127.0.0.1\r\n";
   httpReq += "X-Pair-Token: " PAIR_TOKEN "\r\n";
   httpReq += "Connection: close\r\n";
   if (body.length() > 0) {
@@ -342,28 +345,49 @@ bool executeLocalRpcAndReply(WiFiClient& wsCli, uint32_t reqId, const String& me
     local.write(reinterpret_cast<const uint8_t*>(body.c_str()), body.length());
   }
 
-  // Parse HTTP response status line & headers
+  // Parse HTTP response status line & headers cleanly until "\r\n\r\n"
   uint16_t statusCode = 200;
   String contentType = "application/json";
   bool isChunked = false;
   int contentLength = -1;
 
+  String rawHdrs;
+  rawHdrs.reserve(512);
   uint32_t waitStart = millis();
-  while (!local.available() && local.connected() && (millis() - waitStart < 35000UL)) {
-    vTaskDelay(pdMS_TO_TICKS(5));
+  while ((local.connected() || local.available()) && (millis() - waitStart < 35000UL)) {
+    int a = local.available();
+    if (a > 0) {
+      int ch = local.read();
+      if (ch >= 0) {
+        rawHdrs += static_cast<char>(ch);
+        if (rawHdrs.endsWith("\r\n\r\n") || rawHdrs.endsWith("\n\n")) {
+          break;
+        }
+        if (rawHdrs.length() > 4096) break;
+      }
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(2));
+    }
   }
 
-  String statusLine = local.readStringUntil('\n');
-  int sp1 = statusLine.indexOf(' ');
-  if (sp1 > 0) {
-    statusCode = static_cast<uint16_t>(statusLine.substring(sp1 + 1).toInt());
-    if (statusCode == 0) statusCode = 200;
-  }
-
-  while (local.connected() || local.available()) {
-    String hdr = local.readStringUntil('\n');
+  int lineStart = 0;
+  bool firstLine = true;
+  while (lineStart < static_cast<int>(rawHdrs.length())) {
+    int nl = rawHdrs.indexOf('\n', lineStart);
+    if (nl < 0) nl = rawHdrs.length();
+    String hdr = rawHdrs.substring(lineStart, nl);
+    lineStart = nl + 1;
     hdr.trim();
-    if (hdr.length() == 0) break;
+    if (hdr.length() == 0) continue;
+    if (firstLine) {
+      firstLine = false;
+      int sp1 = hdr.indexOf(' ');
+      if (sp1 > 0) {
+        statusCode = static_cast<uint16_t>(hdr.substring(sp1 + 1).toInt());
+        if (statusCode == 0) statusCode = 200;
+      }
+      continue;
+    }
     String lower = hdr;
     lower.toLowerCase();
     if (lower.startsWith("content-type:")) {
