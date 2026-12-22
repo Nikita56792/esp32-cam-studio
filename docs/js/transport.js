@@ -18,12 +18,12 @@ import {
   matchesDeviceIdentity,
 } from './config.js';
 
-const RECONNECT_SCHEDULE_MS = [500, 1000, 1500, 2500, 4000, 6000, 8000];
-const DEFAULT_FETCH_TIMEOUT_MS = 12000;
-const PROBE_TIMEOUT_BRIDGE_MS = 1800;
-const PROBE_TIMEOUT_DIRECT_MS = 2200;
-const BRIDGE_WATCHDOG_INTERVAL_MS = 5000;
-const DIRECT_POLL_INTERVAL_MS = 2000;
+const RECONNECT_SCHEDULE_MS = [200, 400, 700, 1000, 1500, 2000];
+const DEFAULT_FETCH_TIMEOUT_MS = 10000;
+const PROBE_TIMEOUT_BRIDGE_MS = 1500;
+const PROBE_TIMEOUT_DIRECT_MS = 1500;
+const BRIDGE_WATCHDOG_INTERVAL_MS = 2500;
+const DIRECT_POLL_INTERVAL_MS = 1200;
 
 function safeStorageGet(key) {
   try {
@@ -192,10 +192,12 @@ export class EspTransport extends EventTarget {
     this._queryBridgeUrl = normalizeHttpUrl(params.bridge);
     this._queryEspUrl = normalizeHttpUrl(params.esp);
 
-    // Read saved localStorage URLs
-    this._savedBridgeUrl = normalizeHttpUrl(
+    // Always auto-prioritize Yandex Cloud Relay (ignore stale localhost bridgeUrl from earlier sessions)
+    const storedBridge = normalizeHttpUrl(
       options.bridgeUrl || safeStorageGet(STORAGE_KEYS.BRIDGE_URL)
     );
+    this._savedBridgeUrl =
+      storedBridge && !isLoopbackUrl(storedBridge) ? storedBridge : null;
     this._savedDirectUrl = normalizeHttpUrl(
       options.directUrl ||
         safeStorageGet(STORAGE_KEYS.DIRECT_URL) ||

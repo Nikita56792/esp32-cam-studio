@@ -27,36 +27,17 @@
           </svg>
         </div>
         <div class="brand-titles">
-          <h1 class="brand-name">ESP32-CAM Studio <span>// 7F9D5C</span></h1>
-          <span class="brand-sub">AI-Thinker OV2640 · Авто-сопряжение</span>
+          <h1 class="brand-name">ESP32-CAM Studio</h1>
+          <span class="brand-sub">OV2640 · Автоподключение</span>
         </div>
       </div>
 
       <div class="topbar-telemetry">
         <div id="connBadge" class="pill is-connecting" data-state="connecting">
           <span class="dot"></span>
-          <span id="connText">Поиск камеры…</span>
+          <span id="connText">Подключение…</span>
         </div>
-        <span id="connMethodBadge" class="pill is-cyan mono">Мост Mac</span>
-        <span id="deviceIdPill" class="pill mono" title="Идентификатор устройства">ESP32CAM-7F9D5C</span>
         <span id="wifiRssiPill" class="pill mono" title="Уровень сигнала Wi-Fi">Wi-Fi — dBm</span>
-        <span id="wifiIpPill" class="pill mono" title="IP-адрес ESP32">IP —</span>
-      </div>
-
-      <div class="topbar-actions">
-        <button id="btnReconnect" class="btn btn-sm btn-primary" type="button" title="Переподключиться к камере">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/>
-            <path d="M21 3v5h-5"/>
-          </svg>
-          <span>Подключить</span>
-        </button>
-        <button id="btnOpenDiag" class="btn btn-sm btn-ghost" type="button" title="Открыть сеть и диагностику">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-          </svg>
-          <span>Диагностика</span>
-        </button>
       </div>
     </header>
 
@@ -84,7 +65,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
         </svg>
-        <span>Файлы: Mac и SD</span>
+        <span>Файлы и SD</span>
       </button>
 
       <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="audio">
@@ -94,16 +75,6 @@
           <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
         </svg>
         <span>Аудио HW-508</span>
-      </button>
-
-      <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="network">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
-          <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
-          <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
-          <line x1="12" y1="20" x2="12.01" y2="20"/>
-        </svg>
-        <span>Сеть и диагностика</span>
       </button>
     </nav>
 
@@ -130,9 +101,9 @@
                     <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
                   </svg>
                 </div>
-                <div class="placeholder-title">Ожидание видеопотока ESP32CAM-7F9D5C</div>
+                <div class="placeholder-title">Подключение к камере…</div>
                 <div class="placeholder-sub">
-                  Автоматический поиск локального моста Mac (127.0.0.1:8787) или прямого подключения по сети School…
+                  Автоматическое соединение, видеопоток запустится сразу.
                 </div>
               </div>
 
@@ -171,13 +142,6 @@
                     <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
                   </svg>
                   <span class="btn-label">Вспышка</span>
-                </button>
-                <button id="btnStreamReload" class="btn" type="button" title="Перезапустить MJPEG-поток">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="23 4 23 10 17 10"/>
-                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
-                  </svg>
-                  <span class="btn-label">Поток</span>
                 </button>
                 <button id="btnFullscreen" class="btn" type="button" title="На весь экран">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -900,119 +864,6 @@
                   </div>
                 </div>
               </div>
-            </div>
-          </article>
-        </div>
-      </section>
-
-      <!-- =================================================================
-           TAB 5: NETWORK & DIAGNOSTICS
-           ================================================================= -->
-      <section id="tab-network" class="tab-panel" role="tabpanel">
-        <!-- Live Telemetry KPI Grid -->
-        <div id="diagGrid" class="diag-grid">
-          <div class="diag-card">
-            <span class="diag-label">Устройство</span>
-            <span class="diag-value cyan">ESP32CAM-7F9D5C</span>
-          </div>
-          <div class="diag-card">
-            <span class="diag-label">Целевой MAC</span>
-            <span class="diag-value">38:18:2B:7F:9D:5C</span>
-          </div>
-          <div class="diag-card">
-            <span class="diag-label">Wi-Fi сеть</span>
-            <span class="diag-value">School</span>
-          </div>
-          <div class="diag-card">
-            <span class="diag-label">Состояние</span>
-            <span class="diag-value amber">Ожидание телеметрии…</span>
-          </div>
-        </div>
-
-        <div class="studio-card" style="margin-bottom:16px;">
-          <div class="card-header">
-            <h3 class="card-title">📱 Прямой доступ с телефона без Mac (локальная сеть School)</h3>
-          </div>
-          <div class="card-body">
-            <p style="font-size:13px;color:var(--text-muted);margin:0 0 12px;">
-              Полная копия этой студии вшита прямо во Flash-память ESP32-CAM. Подключите телефон к сети <strong>School</strong> (или к резервной точке <code>ESP32CAM-7F9D5C-RESCUE</code>) и откройте камеру напрямую — без Mac и без облака:
-            </p>
-            <div class="btn-row" style="gap:8px;flex-wrap:wrap;">
-              <a id="lnkDirectEspIp" class="btn btn-primary" href="http://10.44.201.138/" target="_self">Открыть http://10.44.201.138/</a>
-              <a id="lnkDirectEspMdns" class="btn btn-ghost" href="http://esp32cam-7f9d5c.local/" target="_self">Открыть http://esp32cam-7f9d5c.local/</a>
-              <a class="btn btn-ghost" href="http://192.168.4.1/" target="_self">Резервная точка (192.168.4.1)</a>
-            </div>
-          </div>
-        </div>
-
-        <div class="network-split">
-          <!-- Transport Settings -->
-          <article class="studio-card">
-            <div class="card-header">
-              <div class="card-title-group">
-                <div class="card-icon">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="12" r="10"/>
-                    <line x1="2" y1="12" x2="22" y2="12"/>
-                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
-                  </svg>
-                </div>
-                <div>
-                  <h2 class="card-title">Транспорт и авто-сопряжение</h2>
-                  <p class="card-subtitle">Локальный мост Mac или прямой IP ESP32</p>
-                </div>
-              </div>
-            </div>
-
-            <div class="card-body">
-              <div class="field">
-                <label for="bridgeUrlInput">URL локального моста Mac</label>
-                <input id="bridgeUrlInput" class="input mono" type="url" value="http://127.0.0.1:8787" placeholder="http://127.0.0.1:8787">
-              </div>
-
-              <div class="field">
-                <label for="directIpInput">Прямой IP-адрес ESP32 (необязательно)</label>
-                <input id="directIpInput" class="input mono" type="text" placeholder="например, 192.168.1.42">
-              </div>
-
-              <div class="btn-row">
-                <button id="btnSaveTransport" class="btn btn-primary" type="button">Сохранить и применить</button>
-                <button id="btnScanNow" class="btn btn-emerald" type="button">Сканировать сеть</button>
-              </div>
-
-              <div class="divider"></div>
-
-              <div>
-                <div class="section-label"><span>Запуск локального моста на Mac</span></div>
-                <pre id="bridgeInstallCmd" class="code-block">cd /Users/nikitasyzdykov/Desktop/esp && ./bridge/start-bridge.sh</pre>
-              </div>
-
-              <div class="divider"></div>
-
-              <div class="btn-row">
-                <button id="btnRebootEsp" class="btn btn-danger" type="button">Перезагрузить ESP32</button>
-              </div>
-            </div>
-          </article>
-
-          <!-- Diagnostic Log -->
-          <article class="studio-card">
-            <div class="card-header">
-              <div class="card-title-group">
-                <div class="card-icon emerald">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="4 17 10 11 4 5"/>
-                    <line x1="12" y1="19" x2="20" y2="19"/>
-                  </svg>
-                </div>
-                <div>
-                  <h2 class="card-title">Журнал диагностики</h2>
-                  <p class="card-subtitle">События транспорта, сопряжения и потока</p>
-                </div>
-              </div>
-            </div>
-            <div class="card-body">
-              <div id="diagLog" class="diag-log" aria-live="polite"></div>
             </div>
           </article>
         </div>

@@ -501,15 +501,11 @@ class StudioApp {
 
     if (connText) {
       if (state.espConnected) {
-        connText.textContent = 'Камера онлайн';
+        connText.textContent = 'Онлайн';
       } else if (state.bridgeConnected) {
-        connText.textContent = 'Мост готов · Поиск ESP…';
-      } else if (state.status === 'connecting' || state.status === 'reconnecting') {
-        connText.textContent = 'Поиск камеры…';
-      } else if (state.status === 'mismatch') {
-        connText.textContent = 'Несовпадение MAC';
+        connText.textContent = 'Ожидание камеры…';
       } else {
-        connText.textContent = 'Нет соединения';
+        connText.textContent = 'Подключение…';
       }
     }
 
