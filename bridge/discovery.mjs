@@ -999,7 +999,10 @@ export class DiscoveryManager extends EventEmitter {
   // --- Method 2: USB Serial Auto-Reader ---
 
   async _discoverViaSerial(signal) {
-    if (signal.aborted) return null;
+    // Disabled by default on macOS because opening /dev/cu.usbserial-* asserts DTR/RTS
+    // on CH340 ESP32-CAM-MB adapters and resets the board mid-Wi-Fi handshake.
+    // Opt-in with BRIDGE_SERIAL_PROBE=1 when using a non-auto-reset FTDI cable.
+    if (process.env.BRIDGE_SERIAL_PROBE !== '1' || signal.aborted) return null;
     const devices = listUsbSerialDevices();
     if (devices.length === 0) return null;
 
