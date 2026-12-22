@@ -105,10 +105,11 @@ void applyMaxPerfRadioSettings() {
 
 void applyConnectedNoSleep() {
   // Only disable Wi-Fi modem sleep AFTER association & IP acquisition;
-  // calling esp_wifi_set_ps(WIFI_PS_NONE) mid-handshake can trip reason 15/36 on enterprise APs.
+  // boost TX power to 19.5 dBm once connected for maximum uplink video speed!
   WiFi.setSleep(WIFI_PS_NONE);
   esp_wifi_set_ps(WIFI_PS_NONE);
-  WiFi.setTxPower(WIFI_POWER_15dBm);
+  WiFi.setTxPower(WIFI_POWER_19_5dBm);
+  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
 }
 
 void refreshHardwareMac() {
@@ -427,9 +428,9 @@ void startAsyncScan(uint32_t now) {
   }
   WiFi.scanDelete();
 
-  // Full active scan across all 2.4 GHz channels (300ms/ch) — directed SSID probes
-  // can miss enterprise APs on busy channels like ch 11.
-  int16_t ret = WiFi.scanNetworks(true, false, false, 300, 0, nullptr);
+  // Directed active scan specifically for WIFI_SSID ("School") with show_hidden=true
+  // finds all 4-5 School BSSIDs (including strong -51 dBm ch 11 AP) in ~1.5s.
+  int16_t ret = WiFi.scanNetworks(true, true, false, 200, 0, WIFI_SSID);
   if (ret == WIFI_SCAN_RUNNING) {
     s_phase = WIFI_PHASE_SCANNING;
     s_phaseStartedMs = now;
@@ -797,9 +798,10 @@ void wifiManagerTick() {
         updateWifiTelemetry();
         static uint8_t s_weakRssiStreak = 0;
         int8_t curRssi = WiFi.RSSI();
-        if (curRssi < -82 && curRssi != 0) {
+        // If stuck on a distant school AP (< -74 dBm), roam to the nearby strong AP (-51 dBm)!
+        if (curRssi < -74 && curRssi != 0) {
           s_weakRssiStreak++;
-          if (s_weakRssiStreak >= 5) {
+          if (s_weakRssiStreak >= 4) {
             s_weakRssiStreak = 0;
             Serial.printf("[WiFi] Weak RSSI (%d dBm) sustained — roaming to stronger \"School\" AP\n",
                           static_cast<int>(curRssi));

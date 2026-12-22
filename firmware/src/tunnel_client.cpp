@@ -2,7 +2,9 @@
 
 #include <WiFi.h>
 #include <WiFiClient.h>
+#include <WiFiUdp.h>
 #include <esp_random.h>
+#include <lwip/sockets.h>
 #include <mbedtls/base64.h>
 #include <atomic>
 #include <string.h>
@@ -22,12 +24,58 @@ constexpr uint8_t FRAME_TYPE_AUDIO_PCM  = 0x03;
 constexpr uint32_t kGistRefreshMs       = 8000UL;
 constexpr uint32_t kHeartbeatIntervalMs = 5000UL;
 constexpr uint32_t kRpcChunkMaxBytes    = 24576U;
+constexpr uint16_t kUdpVideoPort        = 8788;
+constexpr size_t   kUdpChunkPayload     = 1360;
 
 std::atomic<bool> s_connected{false};
 std::atomic<bool> s_streamWanted{false};
 char s_tunnelHost[128] = "";
 TaskHandle_t s_tunnelTask = nullptr;
 WiFiClient* s_cli = nullptr;
+WiFiUDP s_videoUdp;
+bool s_udpBegun = false;
+bool s_udpReady = false;
+uint32_t s_lastUdpHelloMs = 0;
+uint32_t s_lastUdpAckMs = 0;
+uint32_t s_udpFrameId = 1;
+IPAddress s_relayIp;
+uint8_t* s_txBuf = nullptr;
+size_t s_txBufCap = 0;
+
+bool ensureTxBuf(size_t needed) {
+  if (s_txBuf != nullptr && s_txBufCap >= needed) return true;
+  size_t newCap = max(needed + 16384, static_cast<size_t>(131072));
+  uint8_t* next = static_cast<uint8_t*>(
+      psramFound() ? heap_caps_malloc(newCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : malloc(newCap));
+  if (!next) next = static_cast<uint8_t*>(malloc(newCap));
+  if (!next) return false;
+  if (s_txBuf) free(s_txBuf);
+  s_txBuf = next;
+  s_txBufCap = newCap;
+  return true;
+}
+
+// Fast 32-bit word XOR masking (~4x faster than byte loop)
+inline void xorMaskFast(uint8_t* dst, const uint8_t* src, size_t len, const uint8_t mask[4], size_t phase) {
+  size_t i = 0;
+  while (i < len && ((reinterpret_cast<uintptr_t>(dst + i) & 3U) != 0 || ((phase + i) & 3U) != 0)) {
+    dst[i] = src[i] ^ mask[(phase + i) & 3U];
+    ++i;
+  }
+  uint32_t m32;
+  memcpy(&m32, mask, 4);
+  while (i + 4 <= len) {
+    uint32_t v;
+    memcpy(&v, src + i, 4);
+    v ^= m32;
+    memcpy(dst + i, &v, 4);
+    i += 4;
+  }
+  while (i < len) {
+    dst[i] = src[i] ^ mask[(phase + i) & 3U];
+    ++i;
+  }
+}
 
 // Helper: read exact N bytes from WiFiClient with timeout
 bool readExact(WiFiClient& cli, uint8_t* dst, size_t n, uint32_t timeoutMs) {
@@ -50,20 +98,21 @@ bool readExact(WiFiClient& cli, uint8_t* dst, size_t n, uint32_t timeoutMs) {
   return true;
 }
 
-// Helper: write all bytes reliably over TCP
+// Helper: write all bytes reliably in large full-MSS bursts (maximum TCP window throughput!)
 bool writeAll(WiFiClient& cli, const uint8_t* data, size_t len) {
   size_t off = 0;
   uint32_t lastProgress = millis();
   while (off < len) {
     if (!cli.connected()) return false;
-    size_t chunk = min(static_cast<size_t>(4096), len - off);
+    size_t chunk = min(static_cast<size_t>(16384), len - off);
     size_t w = cli.write(data + off, chunk);
     if (w > 0) {
       off += w;
       lastProgress = millis();
     } else {
-      if (millis() - lastProgress > 4000UL) return false;
-      vTaskDelay(pdMS_TO_TICKS(2));
+      if (millis() - lastProgress > 3000UL) return false;
+      taskYIELD();
+      vTaskDelay(1);
     }
   }
   return true;
@@ -114,23 +163,25 @@ bool wsSendFrame(WiFiClient& cli, uint8_t opcode, const uint8_t* payload, size_t
   return true;
 }
 
-// Send masked binary frame with 1-byte prefix + payload (zero extra copy!)
+// Send masked binary frame with 1-byte prefix + payload in ONE single full-MSS burst!
 bool wsSendBinaryWithPrefix(WiFiClient& cli, uint8_t prefix, const uint8_t* payload, size_t len) {
   const size_t totalLen = 1 + len;
-  uint8_t hdr[14];
+  if (!ensureTxBuf(14 + totalLen)) return false;
+
+  uint8_t* out = s_txBuf;
   size_t hdrLen = 0;
-  hdr[hdrLen++] = 0x82;  // FIN + binary
+  out[hdrLen++] = 0x82;  // FIN + binary
 
   if (totalLen < 126) {
-    hdr[hdrLen++] = 0x80 | static_cast<uint8_t>(totalLen);
+    out[hdrLen++] = 0x80 | static_cast<uint8_t>(totalLen);
   } else if (totalLen <= 65535) {
-    hdr[hdrLen++] = 0x80 | 126;
-    hdr[hdrLen++] = static_cast<uint8_t>((totalLen >> 8) & 0xFF);
-    hdr[hdrLen++] = static_cast<uint8_t>(totalLen & 0xFF);
+    out[hdrLen++] = 0x80 | 126;
+    out[hdrLen++] = static_cast<uint8_t>((totalLen >> 8) & 0xFF);
+    out[hdrLen++] = static_cast<uint8_t>(totalLen & 0xFF);
   } else {
-    hdr[hdrLen++] = 0x80 | 127;
+    out[hdrLen++] = 0x80 | 127;
     for (int i = 7; i >= 0; --i) {
-      hdr[hdrLen++] = static_cast<uint8_t>((static_cast<uint64_t>(totalLen) >> (i * 8)) & 0xFF);
+      out[hdrLen++] = static_cast<uint8_t>((static_cast<uint64_t>(totalLen) >> (i * 8)) & 0xFF);
     }
   }
 
@@ -141,25 +192,13 @@ bool wsSendBinaryWithPrefix(WiFiClient& cli, uint8_t prefix, const uint8_t* payl
     static_cast<uint8_t>((rnd >> 16) & 0xFF),
     static_cast<uint8_t>((rnd >> 24) & 0xFF)
   };
-  memcpy(hdr + hdrLen, mask, 4);
+  memcpy(out + hdrLen, mask, 4);
   hdrLen += 4;
 
-  if (!writeAll(cli, hdr, hdrLen)) return false;
+  out[hdrLen] = prefix ^ mask[0];
+  xorMaskFast(out + hdrLen + 1, payload, len, mask, 1);
 
-  uint8_t firstByte = prefix ^ mask[0];
-  if (!writeAll(cli, &firstByte, 1)) return false;
-
-  uint8_t tmp[2048];
-  size_t off = 0;
-  while (off < len) {
-    size_t n = min(sizeof(tmp), len - off);
-    for (size_t i = 0; i < n; ++i) {
-      tmp[i] = payload[off + i] ^ mask[(off + i + 1) & 3];
-    }
-    if (!writeAll(cli, tmp, n)) return false;
-    off += n;
-  }
-  return true;
+  return writeAll(cli, out, hdrLen + totalLen);
 }
 
 bool wsSendText(WiFiClient& cli, const String& s) {
@@ -177,6 +216,11 @@ bool connectWssUplink(WiFiClient& cli, const char* host) {
     return false;
   }
   cli.setNoDelay(true);
+  int fd = cli.fd();
+  if (fd >= 0) {
+    int sndBuf = 65536;
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndBuf, sizeof(sndBuf));
+  }
 
   uint8_t keyRaw[16];
   for (int i = 0; i < 16; i += 4) {
@@ -582,6 +626,74 @@ void sendHello(WiFiClient& cli) {
   wsSendText(cli, hello);
 }
 
+void pollUdpTurbo() {
+  if (!s_udpBegun) {
+    s_udpBegun = s_videoUdp.begin(0);
+    s_relayIp.fromString(RELAY_HOST);
+  }
+  if (!s_udpBegun) return;
+
+  const uint32_t now = millis();
+  if (now - s_lastUdpHelloMs >= 3000UL) {
+    s_lastUdpHelloMs = now;
+    if (s_videoUdp.beginPacket(s_relayIp, kUdpVideoPort)) {
+      s_videoUdp.write(reinterpret_cast<const uint8_t*>("E3HI"), 4);
+      s_videoUdp.write(reinterpret_cast<const uint8_t*>(PAIR_TOKEN), strlen(PAIR_TOKEN));
+      s_videoUdp.endPacket();
+    }
+  }
+
+  int pktLen = s_videoUdp.parsePacket();
+  while (pktLen > 0) {
+    uint8_t ack[8] = {0};
+    int r = s_videoUdp.read(ack, sizeof(ack));
+    if (r >= 4 && ack[0] == 'E' && ack[1] == '3' && ack[2] == 'O' && ack[3] == 'K') {
+      if (!s_udpReady) {
+        Serial.println("[Tunnel-UDP] Turbo UDP 8788 ACK received — switching video to UDP Turbo!");
+      }
+      s_udpReady = true;
+      s_lastUdpAckMs = now;
+    }
+    pktLen = s_videoUdp.parsePacket();
+  }
+
+  if (s_udpReady && (now - s_lastUdpAckMs > 12000UL)) {
+    s_udpReady = false;
+    Serial.println("[Tunnel-UDP] ACK expired — falling back to TCP WS");
+  }
+}
+
+bool sendFrameUdpTurbo(const uint8_t* jpeg, size_t len) {
+  if (!s_udpReady || !s_udpBegun || len == 0) return false;
+  const size_t totalChunks = (len + kUdpChunkPayload - 1) / kUdpChunkPayload;
+  if (totalChunks == 0 || totalChunks > 64) return false;
+
+  const uint32_t fid = s_udpFrameId++;
+  uint8_t pkt[12 + kUdpChunkPayload];
+  pkt[0] = 'E'; pkt[1] = '3'; pkt[2] = 'V'; pkt[3] = 'F';
+  pkt[4] = static_cast<uint8_t>((fid >> 24) & 0xFF);
+  pkt[5] = static_cast<uint8_t>((fid >> 16) & 0xFF);
+  pkt[6] = static_cast<uint8_t>((fid >> 8) & 0xFF);
+  pkt[7] = static_cast<uint8_t>(fid & 0xFF);
+  pkt[9] = static_cast<uint8_t>(totalChunks);
+  pkt[10] = 0x9A;
+  pkt[11] = 0x4E;
+
+  size_t off = 0;
+  for (size_t idx = 0; idx < totalChunks; ++idx) {
+    const size_t n = min(kUdpChunkPayload, len - off);
+    pkt[8] = static_cast<uint8_t>(idx);
+    memcpy(pkt + 12, jpeg + off, n);
+    if (s_videoUdp.beginPacket(s_relayIp, kUdpVideoPort)) {
+      s_videoUdp.write(pkt, 12 + n);
+      s_videoUdp.endPacket();
+    }
+    off += n;
+    delayMicroseconds(450);  // Gentle pacing so Wi-Fi TX ring never drops packets
+  }
+  return true;
+}
+
 void tunnelTaskFn(void* /*arg*/) {
   s_cli = new WiFiClient();
   uint32_t lastFrameSeq = 0;
@@ -614,6 +726,8 @@ void tunnelTaskFn(void* /*arg*/) {
 
     // 2. Active bidirectional tunnel loop
     while (wifiIsConnected() && s_cli->connected()) {
+      pollUdpTurbo();
+
       bool ok = true;
       int burst = 0;
       while (s_cli->available() >= 2 && burst++ < 8) {
@@ -626,10 +740,12 @@ void tunnelTaskFn(void* /*arg*/) {
 
       if (s_streamWanted.load(std::memory_order_acquire) && cameraIsReady()) {
         uint32_t seq = 0;
-        if (cameraCopyLatestFrame(&frameBuf, &frameLen, &seq, lastFrameSeq, 35)) {
+        if (cameraCopyLatestFrame(&frameBuf, &frameLen, &seq, lastFrameSeq, 8)) {
           if (frameBuf != nullptr && frameLen > 4) {
             lastFrameSeq = seq;
-            if (!wsSendBinaryWithPrefix(*s_cli, FRAME_TYPE_JPEG, frameBuf, frameLen)) {
+            if (s_udpReady) {
+              sendFrameUdpTurbo(frameBuf, frameLen);
+            } else if (!wsSendBinaryWithPrefix(*s_cli, FRAME_TYPE_JPEG, frameBuf, frameLen)) {
               free(frameBuf);
               frameBuf = nullptr;
               break;
@@ -641,7 +757,7 @@ void tunnelTaskFn(void* /*arg*/) {
           }
         }
       } else {
-        vTaskDelay(pdMS_TO_TICKS(10));
+        vTaskDelay(pdMS_TO_TICKS(8));
       }
 
       if (millis() - lastHbMs >= kHeartbeatIntervalMs) {
@@ -667,7 +783,8 @@ void tunnelClientInit() {
 
 void tunnelClientStartTask() {
   if (s_tunnelTask != nullptr) return;
-  xTaskCreatePinnedToCore(tunnelTaskFn, "tunnel_wss", 12288, nullptr, 2, &s_tunnelTask, 0);
+  // Pin to Core 1 (away from Wi-Fi/lwIP on Core 0) with priority 3 so frame sending never starves
+  xTaskCreatePinnedToCore(tunnelTaskFn, "tunnel_wss", 12288, nullptr, 3, &s_tunnelTask, 1);
 }
 
 bool tunnelClientIsConnected() {

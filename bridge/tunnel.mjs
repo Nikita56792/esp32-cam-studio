@@ -9,6 +9,7 @@
  */
 
 import { spawn, execFile } from 'node:child_process';
+import dgram from 'node:dgram';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -35,6 +36,10 @@ export class TunnelManager extends EventEmitter {
     this._streamWanted = false;
     this._nextReqId = 1;
     this._pendingRpcs = new Map();
+    this._udpSocket = null;
+    this._udpAuthedPeers = new Map();
+    this._udpFrames = new Map();
+    this._lastUdpFrameId = 0;
 
     this.espInfo = {
       connected: false,
@@ -50,16 +55,101 @@ export class TunnelManager extends EventEmitter {
   }
 
   start() {
+    this._startUdpVideoReceiver();
     if (process.env.BRIDGE_DISABLE_TUNNEL === '1') {
-      console.log('[Tunnel] Disabled via BRIDGE_DISABLE_TUNNEL=1');
+      console.log('[Tunnel] Cloudflared disabled via BRIDGE_DISABLE_TUNNEL=1');
       return;
     }
     this._stopping = false;
     this._spawnCloudflared();
   }
 
+  _startUdpVideoReceiver() {
+    if (this._udpSocket) return;
+    const udpPort = Number(process.env.UDP_VIDEO_PORT || 8788);
+    const sock = dgram.createSocket('udp4');
+    this._udpSocket = sock;
+
+    sock.on('error', (err) => {
+      console.warn(`[Tunnel-UDP] Socket error: ${err.message}`);
+    });
+
+    sock.on('message', (msg, rinfo) => {
+      if (msg.length < 4) return;
+      const peerKey = `${rinfo.address}:${rinfo.port}`;
+
+      // Handshake: "E3HI" + PAIR_TOKEN -> reply "E3OK"
+      if (msg[0] === 0x45 && msg[1] === 0x33 && msg[2] === 0x48 && msg[3] === 0x49) {
+        const token = msg.subarray(4).toString('utf8').trim();
+        if (token === this.pairToken) {
+          this._udpAuthedPeers.set(peerKey, Date.now());
+          const ack = Buffer.from('E3OK');
+          sock.send(ack, rinfo.port, rinfo.address);
+        }
+        return;
+      }
+
+      // Video chunk: "E3VF" (4B) + frameId (4B BE) + chunkIdx (1B) + totalChunks (1B) + tag (2B) + data
+      if (msg.length >= 13 && msg[0] === 0x45 && msg[1] === 0x33 && msg[2] === 0x56 && msg[3] === 0x46) {
+        const tag = msg.readUInt16BE(10);
+        if (tag !== 0x9a4e) return;
+        const authedAt = this._udpAuthedPeers.get(peerKey);
+        if (!authedAt || Date.now() - authedAt > 60000) return;
+
+        const frameId = msg.readUInt32BE(4);
+        const chunkIdx = msg[8];
+        const totalChunks = msg[9];
+        if (totalChunks === 0 || totalChunks > 64 || chunkIdx >= totalChunks) return;
+        if (frameId <= this._lastUdpFrameId && this._lastUdpFrameId - frameId < 100000) return;
+
+        let entry = this._udpFrames.get(frameId);
+        if (!entry) {
+          entry = {
+            total: totalChunks,
+            received: 0,
+            parts: new Array(totalChunks),
+            createdAt: Date.now(),
+          };
+          this._udpFrames.set(frameId, entry);
+          // Prune stale incomplete frames
+          if (this._udpFrames.size > 6) {
+            const now = Date.now();
+            for (const [fid, f] of this._udpFrames.entries()) {
+              if (fid < frameId - 4 || now - f.createdAt > 350) {
+                this._udpFrames.delete(fid);
+              }
+            }
+          }
+        }
+
+        if (!entry.parts[chunkIdx]) {
+          entry.parts[chunkIdx] = Buffer.from(msg.subarray(12));
+          entry.received++;
+        }
+
+        if (entry.received === entry.total) {
+          this._udpFrames.delete(frameId);
+          this._lastUdpFrameId = frameId;
+          const jpeg = Buffer.concat(entry.parts);
+          if (jpeg.length > 4 && jpeg[0] === 0xff && jpeg[1] === 0xd8) {
+            this.espInfo.last_seen_ms = Date.now();
+            this.emit('frame', jpeg);
+          }
+        }
+      }
+    });
+
+    sock.bind(udpPort, '0.0.0.0', () => {
+      console.log(`[Tunnel-UDP] Turbo video receiver listening on UDP 0.0.0.0:${udpPort}`);
+    });
+  }
+
   stop() {
     this._stopping = true;
+    if (this._udpSocket) {
+      try { this._udpSocket.close(); } catch {}
+      this._udpSocket = null;
+    }
     if (this._espWs) {
       try { this._espWs.close(1001, 'Bridge shutdown'); } catch {}
       this._espWs = null;

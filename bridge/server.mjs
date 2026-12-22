@@ -40,7 +40,7 @@ const SNAPSHOT_CACHE_MAX_AGE_MS = 350;
 const EVENTS_INTERVAL_MS = 1500;
 const MAX_WS_PAYLOAD_BYTES = 4 * 1024 * 1024;
 const MAX_STREAM_BUFFER_BYTES = 2 * 1024 * 1024;
-const MAX_CLIENT_BACKPRESSURE_BYTES = 512 * 1024;
+const MAX_CLIENT_BACKPRESSURE_BYTES = 64 * 1024; // Tight 64KB cap -> always drop old frames instead of building latency!
 
 // Ensure local recordings folder structure exists
 for (const sub of ['', 'photos', 'videos', 'timelapses']) {
@@ -1430,6 +1430,7 @@ const server = http.createServer(async (req, res) => {
 
     // 2. Shared MJPEG Stream Fan-Out
     if (req.method === 'GET' && pathname === '/esp-stream') {
+      res.socket?.setNoDelay(true);
       streamHub.addHttpClient(req, res);
       return;
     }
@@ -1514,6 +1515,7 @@ server.on('upgrade', (req, socket, head) => {
   }
 
   if (pathname === '/ws/esp-uplink') {
+    socket.setNoDelay(true);
     const fullUrl = new URL(req.url || '/', `http://${BRIDGE_HOST}:${BRIDGE_PORT}`);
     const ws = upgradeWebSocket(req, socket, head);
     if (!ws) return;
